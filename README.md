@@ -109,7 +109,7 @@ default, and a mistake in it is reported at startup and ignored.
 | `editor.smoothCaret` | Whether the caret glides quickly to where it moves instead of jumping (default `false`) |
 | `editor.wrap` | Whether long lines wrap onto several rows instead of scrolling sideways (default `false`) |
 | `editor.context` | Whether the lines the cursor is inside show at the top of the view once they have scrolled above it (default `true`) |
-| `editor.smoothScroll` | Whether the text glides when it scrolls (`<C-d>`, `<C-u>`, `<C-f>`, `<C-b>`, `zz`, the mouse wheel, ...) instead of jumping, in rendered Markdown too (default `false`) |
+| `editor.smoothScroll` | Whether the text and file tree glide when they scroll (`<C-d>`, `<C-u>`, `<C-f>`, `<C-b>`, `zz`, the mouse wheel, ...) instead of jumping, in rendered Markdown too (default `false`) |
 | `editor.yankClipboard` | Whether a yank copies to the system clipboard (default `true`); `"+y` still copies when off |
 
 ## Layout

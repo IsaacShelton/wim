@@ -31,7 +31,9 @@ use std::{env, thread};
 
 use serde::Deserialize;
 use tauri::window::Color;
-use tauri::{AppHandle, Manager, PhysicalSize, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{
+    AppHandle, Manager, PhysicalSize, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+};
 
 /// The page's background, so the window doesn't flash white while Wim
 /// starts.
@@ -62,7 +64,10 @@ impl Editor {
     /// running, so there is nothing to ask.
     fn request_close(&self) -> bool {
         match self.stdin.lock().unwrap().as_mut() {
-            Some(stdin) => stdin.write_all(b"{\"t\":\"close\"}\n").and_then(|()| stdin.flush()).is_ok(),
+            Some(stdin) => stdin
+                .write_all(b"{\"t\":\"close\"}\n")
+                .and_then(|()| stdin.flush())
+                .is_ok(),
             None => false,
         }
     }
@@ -84,24 +89,31 @@ fn main() {
         .enable_macos_default_menu(false)
         .manage(editor.clone())
         .setup(move |app| {
-            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title("Wim")
-                .inner_size(1000.0, 720.0)
-                .min_inner_size(320.0, 200.0)
-                .visible(false)
-                .background_color(BACKGROUND)
-                // Let files dropped on the window reach the page.
-                .disable_drag_drop_handler()
-                .build()?;
+            let window =
+                WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                    .title("Wim")
+                    .inner_size(1000.0, 720.0)
+                    .min_inner_size(320.0, 200.0)
+                    .visible(false)
+                    .background_color(BACKGROUND)
+                    // Let files dropped on the window reach the page.
+                    .disable_drag_drop_handler()
+                    .build()?;
             // Fill the screen apart from the menu bar and Dock, as a window
             // rather than in full screen mode. Not `maximized`: zooming
             // there animates, which holds up Wim's first frame by a third
             // of a second.
             if let Some(screen) = window.primary_monitor()? {
                 let area = screen.work_area();
-                let border = window.outer_size()?.height.saturating_sub(window.inner_size()?.height);
+                let border = window
+                    .outer_size()?
+                    .height
+                    .saturating_sub(window.inner_size()?.height);
                 window.set_position(area.position)?;
-                window.set_size(PhysicalSize::new(area.size.width, area.size.height.saturating_sub(border)))?;
+                window.set_size(PhysicalSize::new(
+                    area.size.width,
+                    area.size.height.saturating_sub(border),
+                ))?;
             }
             window.show()?;
             // Started from a terminal, the app isn't active, so take focus.
@@ -131,8 +143,15 @@ fn main() {
 /// comes once the window is open.
 fn run_editor(app: Receiver<AppHandle>, editor: Arc<Editor>, args: Vec<OsString>) {
     let launched_from_desktop = launched_from_desktop();
-    let shell_env = if launched_from_desktop { login_shell_env() } else { None };
-    let path = shell_env.as_ref().and_then(|vars| vars.iter().find(|(k, _)| k == "PATH")).map(|(_, v)| v.clone());
+    let shell_env = if launched_from_desktop {
+        login_shell_env()
+    } else {
+        None
+    };
+    let path = shell_env
+        .as_ref()
+        .and_then(|vars| vars.iter().find(|(k, _)| k == "PATH"))
+        .map(|(_, v)| v.clone());
 
     let (node, wim) = match (find_node(path.as_deref()), find_wim()) {
         (Ok(node), Ok(wim)) => (node, wim),
@@ -140,7 +159,10 @@ fn run_editor(app: Receiver<AppHandle>, editor: Arc<Editor>, args: Vec<OsString>
     };
     let mut command = Command::new(&node);
     command.arg(&wim).arg("--window=host").args(&args);
-    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     if let Some(vars) = shell_env {
         command.env_clear().envs(vars);
     }
@@ -159,7 +181,12 @@ fn run_editor(app: Receiver<AppHandle>, editor: Arc<Editor>, args: Vec<OsString>
     }
     let mut child = match command.spawn() {
         Ok(child) => child,
-        Err(e) => return show_error(app.recv().ok().as_ref(), &format!("Could not run {}: {e}", node.display())),
+        Err(e) => {
+            return show_error(
+                app.recv().ok().as_ref(),
+                &format!("Could not run {}: {e}", node.display()),
+            )
+        }
     };
     *editor.stdin.lock().unwrap() = child.stdin.take();
     let Ok(app) = app.recv() else { return };
@@ -188,7 +215,9 @@ fn run_editor(app: Receiver<AppHandle>, editor: Arc<Editor>, args: Vec<OsString>
             println!("{line}");
             continue;
         };
-        let Some(window) = app.get_webview_window("main") else { continue };
+        let Some(window) = app.get_webview_window("main") else {
+            continue;
+        };
         match msg {
             FromEditor::Url { url } => match url.parse() {
                 Ok(url) => shown = window.navigate(url).is_ok(),
@@ -221,7 +250,10 @@ fn run_editor(app: Receiver<AppHandle>, editor: Arc<Editor>, args: Vec<OsString>
         Err(e) => format!("Wim stopped: {e}"),
     };
     let errors = errors.lock().unwrap();
-    show_error(Some(&app), &format!("{reason}\n\n{}", String::from_utf8_lossy(&errors).trim()));
+    show_error(
+        Some(&app),
+        &format!("{reason}\n\n{}", String::from_utf8_lossy(&errors).trim()),
+    );
 }
 
 /// Show why Wim couldn't start in the window, which then stays until it's
@@ -294,7 +326,10 @@ fn find_node(path: Option<&str>) -> Result<PathBuf, String> {
         return Ok(node.into());
     }
     let name = if cfg!(windows) { "node.exe" } else { "node" };
-    let path = path.map(OsString::from).or_else(|| env::var_os("PATH")).unwrap_or_default();
+    let path = path
+        .map(OsString::from)
+        .or_else(|| env::var_os("PATH"))
+        .unwrap_or_default();
     env::split_paths(&path)
         .map(|dir| dir.join(name))
         .find(|p| p.is_file())
@@ -310,6 +345,9 @@ fn find_wim() -> Result<PathBuf, String> {
     if wim.is_file() {
         Ok(wim)
     } else {
-        Err(format!("Wim wasn't found at {}; set WIM_HOME to Wim's directory.", wim.display()))
+        Err(format!(
+            "Wim wasn't found at {}; set WIM_HOME to Wim's directory.",
+            wim.display()
+        ))
     }
 }

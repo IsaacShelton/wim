@@ -286,6 +286,10 @@ export class WimApp {
     private readonly topGlide = new Glide(SCROLL_GLIDE);
     private readonly lineGlide = new Glide(CARET_GLIDE);
     private readonly colGlide = new Glide(CARET_GLIDE);
+    /** The file tree's scroll position on its way to where it is, and where
+     * it is drawn (fractional while it glides). */
+    private readonly treeGlide = new Glide(SCROLL_GLIDE);
+    private shownTreeTop = 0;
     private glidesFor: { win: Win; bufferId: number; markdown: boolean; wrap: boolean } | undefined;
     /** With line wrapping, where the glides are counted from: the top line,
      * its row (counted in screen rows from where gliding began) and the
@@ -1809,6 +1813,7 @@ export class WimApp {
         }
         this.editorToNormal();
         this.tree.refresh();
+        this.treeGlide.reset();
         this.revealed = undefined;
         this.treeVisible = true;
         this.focus = 'Tree';
@@ -1974,6 +1979,7 @@ export class WimApp {
         const cwd = currentDir();
         if (cwd !== this.treeCwd) {
             this.tree.setRoot(cwd);
+            this.treeGlide.reset();
             this.treeCwd = cwd;
             this.revealed = undefined;
         } else if (this.gitStale) {
@@ -2084,11 +2090,11 @@ export class WimApp {
         }
         const sidebar = layout.sidebar;
         if (sidebar && contains(sidebar, x, y)) {
-            const row = Math.floor((y - sidebar.top) / layout.lineH);
-            if (this.tree.scroll + row < this.tree.rows.length) {
+            const row = Math.floor((y - sidebar.top) / layout.lineH + this.shownTreeTop);
+            if (row < this.tree.rows.length) {
                 this.editorToNormal();
                 this.focus = 'Tree';
-                this.tree.select(this.tree.scroll + row);
+                this.tree.select(row);
                 const action = this.tree.activate();
                 if (action.t === 'Open') this.openFromTree(action.path);
             }
@@ -2171,7 +2177,7 @@ export class WimApp {
             this.focus = 'Tree';
             // Right-clicking a row targets it; the empty space below the rows
             // targets the folder the tree is showing.
-            const index = this.tree.scroll + Math.floor((y - layout.sidebar.top) / layout.lineH);
+            const index = Math.floor((y - layout.sidebar.top) / layout.lineH + this.shownTreeTop);
             const row = this.tree.rows[index];
             if (row) this.tree.select(index);
             items.push(
@@ -2452,6 +2458,7 @@ export class WimApp {
         if (this.projectOpen && target === currentDir()) {
             this.treeVisible = true;
             this.tree.refresh();
+            this.treeGlide.reset();
             this.focus = 'Tree';
             this.editor.setMessage(`Project folder: ${displayName(target)}`);
             return true;
@@ -2471,6 +2478,7 @@ export class WimApp {
         this.projectOpen = true;
         this.recents.add(target);
         this.tree.setRoot(target);
+        this.treeGlide.reset();
         this.treeCwd = target;
         this.revealed = undefined;
         this.closeTreeWatch();
@@ -2637,6 +2645,7 @@ export class WimApp {
         image?.tick(rectSize(imageArea(layout.textArea, layout.lineH)), now);
         const panes = this.panes(layout);
         const shown = this.shown(layout, panes, now);
+        const treeTop = this.shownTree(layout, now);
         const animating = this.gliding() || (image?.moving ?? false) || (this.agentsVisible && this.agents.moving);
         if (this.frameTimer) clearTimeout(this.frameTimer);
         this.frameTimer = animating
@@ -2668,6 +2677,7 @@ export class WimApp {
             icons: this.icons,
             projectOpen: this.projectOpen,
             tree: this.tree,
+            treeTop,
             agents: this.agentsVisible ? this.agents : undefined,
             terminal: this.terminalVisible ? { pane: this.terminal, tabs: this.terminalTabs() } : undefined,
             badge: this.agentsAvailable ? this.agents.badge(Date.now()) : undefined,
@@ -2722,6 +2732,22 @@ export class WimApp {
         }
     }
 
+    /** The tree's scroll position as drawn: gliding toward where it scrolled
+     * when smooth scrolling is on, jumping there otherwise. A long jump only
+     * glides its last screen. */
+    private shownTree(layout: Layout, now: number): number {
+        const smooth = this.config.editor.smoothScroll && this.treeVisible && this.projectOpen;
+        if (!smooth) {
+            this.treeGlide.reset();
+            this.shownTreeTop = this.tree.scroll;
+            return this.shownTreeTop;
+        }
+        const max = Math.max(this.tree.rows.length - layout.treeRows, 0);
+        const top = Math.min(Math.max(this.treeGlide.step(this.tree.scroll, now, layout.treeRows), 0), max);
+        this.shownTreeTop = top;
+        return top;
+    }
+
     /** Where the active window's view and caret are shown: gliding toward
      * where they are when smooth scrolling or caret is on, and jumping there
      * in another window or buffer, or between a Markdown file's text and its
@@ -2773,7 +2799,13 @@ export class WimApp {
     }
 
     private gliding(): boolean {
-        return this.topGlide.moving || this.lineGlide.moving || this.colGlide.moving;
+        return (
+            this.topGlide.moving ||
+            this.lineGlide.moving ||
+            this.colGlide.moving ||
+            this.treeGlide.moving ||
+            (this.config.editor.smoothScroll && this.treeVisible && this.shownTreeTop !== this.tree.scroll)
+        );
     }
 
     private layout(): Layout {
@@ -3087,6 +3119,8 @@ interface PaintState {
     /** Whether a project folder is open (its git branch is shown when it is). */
     projectOpen: boolean;
     tree: FileTree;
+    /** The tree's scroll position as drawn, fractional while it glides. */
+    treeTop: number;
     /** The agents panel, when it is shown. */
     agents: AgentPanel | undefined;
     /** The terminal in view, when it is shown, and all its tabs. */
@@ -3815,15 +3849,19 @@ class Painter {
         this.rect(rect(r.right, r.top, r.right + 1, r.bottom), theme.TILDE);
         this.clip(r);
         const currentFile = this.ed.filePath;
-        const first = tree.scroll;
-        const last = Math.min(tree.rows.length, first + this.layout.treeRows);
-        for (let i = first; i < last; i++) {
-            const row = tree.rows[i];
-            const y = r.top + lh * (i - first);
+        const top = this.st.treeTop;
+        const first = Math.floor(top);
+        const offset = (top - first) * lh;
+        // One row more than the view covers the part that has glided off the
+        // top while the next row comes in at the bottom.
+        for (let i = 0; first + i < tree.rows.length && i <= this.layout.treeRows; i++) {
+            const index = first + i;
+            const row = tree.rows[index];
+            const y = r.top + i * lh - offset;
             // The open file has the selection's background, until the tree has
             // focus and its own cursor takes over.
             const treeFocused = this.st.focus === 'Tree';
-            if (treeFocused ? i === tree.selected : currentFile === row.path) {
+            if (treeFocused ? index === tree.selected : currentFile === row.path) {
                 this.rect(rect(r.left, y, r.right, y + lh), theme.SELECTION);
             }
             const x = r.left + TEXT_PADDING + row.depth * 2 * cw;

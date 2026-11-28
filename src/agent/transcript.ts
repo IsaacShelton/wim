@@ -291,13 +291,20 @@ function formatTokens(n: number): string {
     return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n));
 }
 
+/** The turn's seconds: `45s`, or `1m10s` once a minute has passed. */
+function durationText(secs: number): string {
+    const s = Math.max(Math.floor(secs), 0);
+    const m = Math.floor(s / 60);
+    return m > 0 ? `${m}m${s % 60}s` : `${s}s`;
+}
+
 /** The "working" row while a turn runs, with a spinner frame for `now`. */
 function statusRow(s: AgentSession, now: number, cols: number): Row {
     const frame = SPINNER[Math.floor(now / 120) % SPINNER.length];
     const verb = s.status ?? (s.live?.t === 'Thinking' ? 'Thinking' : 'Working');
     const secs = Math.max(Math.floor((now - s.turnStart) / 1000), 0);
     const tokens = s.turnTokens >= 1 ? ` · ↓ ${formatTokens(s.turnTokens)} tokens` : '';
-    return { runs: [[`${frame} `, theme.MODE_AGENT], [`${verb}…`, theme.MODE_AGENT], [cut(` (${secs}s${tokens} · ctrl+x to interrupt)`, cols - verb.length - 3), theme.COMMENT]] };
+    return { runs: [[`${frame} `, theme.MODE_AGENT], [`${verb}…`, theme.MODE_AGENT], [cut(` (${durationText(secs)}${tokens} · ctrl+x to interrupt)`, cols - verb.length - 3), theme.COMMENT]] };
 }
 
 /** The whole transcript: the entries, what is streaming in, the prompt

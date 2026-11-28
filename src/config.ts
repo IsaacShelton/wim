@@ -45,8 +45,8 @@ export interface Config {
     editor: {
         /** Whether the caret glides to where it moves instead of jumping. */
         smoothCaret: boolean;
-        /** Whether the text glides when it scrolls (`<C-d>`, `<C-u>`, the
-         * mouse wheel, ...) instead of jumping. */
+        /** Whether the text and file tree glide when they scroll (`<C-d>`,
+         * `<C-u>`, the mouse wheel, ...) instead of jumping. */
         smoothScroll: boolean;
         /** Whether long lines wrap onto several rows instead of scrolling
          * sideways (`:set wrap`, or the right-click menu). */

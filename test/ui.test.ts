@@ -502,6 +502,41 @@ test('the wheel scrolls the file tree without pulling it back to the selection',
     }
 });
 
+test('with smooth scrolling, the file tree rows glide to where they scrolled', async () => {
+    const dir = tempDir('app-tree-smooth');
+    for (let i = 0; i < 60; i++) fs.writeFileSync(path.join(dir, `f${String(i).padStart(2, '0')}.txt`), '');
+    const cwd = process.cwd();
+    process.chdir(dir);
+    const rowYs = (cmds: DrawCmd[]): number[] =>
+        cmds
+            .filter((c): c is Extract<DrawCmd, ['text', ...unknown[]]> => c[0] === 'text' && /^f\d+\.txt$/.test(c[3]))
+            .map((c) => c[2]);
+    const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 400));
+    const wheel = (h: Harness): void => h.send({ t: 'wheel', x: 10, y: 40, delta: 3, dx: 0, mode: 1, zoom: false });
+    const last = (h: Harness): DrawCmd[] => h.frames[h.frames.length - 1];
+    try {
+        // Off, the tree jumps straight to where it scrolled.
+        const plain = harness();
+        plain.type('<C-n>');
+        wheel(plain);
+        assert.ok(rowYs(last(plain)).every((y) => y % 20 === 0), 'no fractional rows');
+
+        const config = defaultConfig();
+        config.editor.smoothScroll = true;
+        const h = harness(undefined, [], { config });
+        h.type('<C-n>');
+        wheel(h);
+        assert.equal((h.app as unknown as { tree: FileTree }).tree.scroll, 3);
+        assert.ok(rowYs(last(h)).some((y) => y % 20 !== 0), 'the rows are on their way');
+        await settle();
+        assert.ok(rowYs(last(h)).every((y) => y % 20 === 0), 'and have arrived');
+        assert.match(h.text(), /^f03\.txt$/m, 'at the new scroll position');
+    } finally {
+        process.chdir(cwd);
+        fs.rmSync(dir, { recursive: true });
+    }
+});
+
 test('lines are diffed into hunks', () => {
     assert.deepEqual(diffLines(['a', 'b', 'c'], ['a', 'b', 'c']), []);
     assert.deepEqual(diffLines(['a', 'b', 'c'], ['a', 'x', 'c']), [[1, 2, 1, 2]]);
