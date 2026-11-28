@@ -840,6 +840,9 @@ export class WimApp {
             case 'FindFiles':
                 this.findFiles();
                 break;
+            case 'FindFilesHidden':
+                this.findFiles(true);
+                break;
             case 'LiveGrep':
                 this.liveGrep();
                 break;
@@ -1800,12 +1803,13 @@ export class WimApp {
         return false;
     }
 
-    /** `,a`: pick a file under the working directory to open. */
-    private findFiles(): void {
+    /** `,a`: pick a file under the working directory to open. `hidden`
+     * (`,fa`) also lists hidden files, including those `.gitignore` hides. */
+    private findFiles(hidden = false): void {
         if (!this.requireProject()) return;
         const root = currentDir();
         const items: PickerItem<string>[] = [];
-        const picker = new Picker<string>('Find Files', (file) => this.openAt(path.join(root, file)), {
+        const picker = new Picker<string>(hidden ? 'Find All Files' : 'Find Files', (file) => this.openAt(path.join(root, file)), {
             preview: true,
             message: 'No files',
             onClose: () => search.cancel(),
@@ -1825,6 +1829,9 @@ export class WimApp {
                 if (error) picker.setItems(items, error, true);
                 this.refresh();
             },
+            hidden,
+            // `,fa` lists hidden files, including what `.gitignore` hides.
+            hidden,
         );
         this.picker = picker as unknown as Picker<never>;
     }

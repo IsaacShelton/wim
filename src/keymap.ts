@@ -43,6 +43,9 @@ export type Command =
     | 'EnterOrFollowLink'
     /** Telescope's `find_files`. */
     | 'FindFiles'
+    /** Telescope's `find_files` with `hidden=true` `no_ignore=true`: hidden
+     * files and files `.gitignore` hides are listed too. */
+    | 'FindFilesHidden'
     /** Telescope's `live_grep`. */
     | 'LiveGrep'
     /** Read one more character and insert it before the cursor. */
@@ -185,6 +188,7 @@ export class Keymap {
             [N, '<C-y>', keys('<C-i>')],
             // Telescope.
             [N, '<leader>a', command('FindFiles')],
+            [N, '<leader>fa', command('FindFilesHidden')],
             [N, '<leader>fw', command('LiveGrep')],
             // Language servers (set on LspAttach in the Neovim config; `K` is
             // Neovim's default hover mapping, `zK` the config's fold peek).

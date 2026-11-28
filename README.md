@@ -459,9 +459,12 @@ unsaved changes is kept, with a warning if Claude edited its file.
 ## Finding files and text
 
 `,a` lists the files under the working directory and `,fw` searches their text as you type,
-each in a picker with a preview, like Telescope's `find_files` and `live_grep`. Both use
-[ripgrep](https://github.com/BurntSushi/ripgrep) (`rg`) when it is installed, with the
-Neovim config's arguments, so they skip what `.gitignore` ignores and hidden files; `,fw`
+each in a picker with a preview, like Telescope's `find_files` and `live_grep`. `,fa` is
+`,a` including hidden files (dotfiles), like Telescope's `find_files` with `hidden=true`.
+`,fa` also lists files `.gitignore` hides (like Telescope's `no_ignore=true`).
+Both use [ripgrep](https://github.com/BurntSushi/ripgrep) (`rg`) when it is installed, with the
+Neovim config's arguments, so `,a` skips what `.gitignore` ignores and hidden
+files; `.git` is never listed; `,fw`
 takes a regular expression and is case-insensitive unless it has capitals. Without ripgrep,
 Wim lists files with git (or by walking the directory) and searches them itself. Paths under
 `node_modules` are left out, as in the Neovim config. `<CR>` opens the file, at the match
@@ -516,6 +519,7 @@ Normal-mode mappings don't apply in the middle of a command, so `f,` still finds
 | `]d` / `[d` | Normal | Next / previous diagnostic, shown in a float |
 | `]1`–`]4` / `[1`–`[4` | Normal | Next / previous error, warning, info, hint |
 | `,a` | Normal | Find files under the working directory (Telescope `find_files`) |
+| `,fa` | Normal | Find files under the working directory, including hidden files and files `.gitignore` hides (Telescope `find_files` with `hidden=true no_ignore=true`) |
 | `,fw` | Normal | Search the working directory's files as you type (Telescope `live_grep`) |
 | `,q` | Normal | All diagnostics, in a picker |
 | `,z` or `,1` / `,2` / `,3` / `,4` | Normal | Errors / warnings / info / hints, in a picker |

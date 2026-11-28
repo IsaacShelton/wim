@@ -716,6 +716,74 @@ for (const withRipgrep of [true, false]) {
             assert.match(h.text(), /NORMAL/);
         }));
 
+    test(`,fa finds files including hidden ones (${how})`, async () => {
+        const cwd = finderProject();
+        fs.writeFileSync(path.join(cwd, '.hidden'), 'secret\n');
+        fs.mkdirSync(path.join(cwd, '.config'));
+        fs.writeFileSync(path.join(cwd, '.config', 'wim.config'), '{}\n');
+        fs.writeFileSync(path.join(cwd, '.gitignore'), '.hidden-ignored\nignored-dir/\n');
+        // Hidden and `.gitignore`d files are listed by `,fa`, not `,a`.
+        fs.writeFileSync(path.join(cwd, '.hidden-ignored'), 'secret\n');
+        fs.mkdirSync(path.join(cwd, 'ignored-dir'));
+        fs.writeFileSync(path.join(cwd, 'ignored-dir', 'file.txt'), 'x\n');
+        if (spawnSync('git', ['init', '-q', cwd]).status !== 0) throw new Error('git init failed');
+        const prevCwd = process.cwd();
+        const PATH = process.env.PATH;
+        process.chdir(cwd);
+        if (!withRipgrep) process.env.PATH = '';
+        try {
+            // A plain `,a` skips hidden files.
+            const plain = harness();
+            plain.type(',a');
+            await until('the files', () => /\d+ \/ \d+\n/.test(plain.text()));
+            assert.doesNotMatch(plain.text(), /\.hidden/);
+            assert.doesNotMatch(plain.text(), /\.hidden-ignored/);
+            // `,fa` lists hidden files, but never `.git`.
+            const h = harness();
+            h.type(',fa');
+            assert.match(h.text(), /Find Files/);
+            await until('the files', () => h.text().includes('.hidden') && h.text().includes('.config'));
+            // `,fa` also lists files `.gitignore` hides.
+            await until('the gitignored files', () => h.text().includes('.hidden-ignored') && h.text().includes('ignored-dir'));
+            assert.doesNotMatch(h.text(), /node_modules/);
+            assert.doesNotMatch(h.text(), /\.git\//, '`.git` is never listed');
+            // What is hidden can be picked and opened.
+            h.type('.hidden');
+            assert.match(h.text(), /\d+ \/ \d+/);
+            h.type('<CR>');
+            assert.equal(h.app.editor.filePath, path.join(cwd, '.hidden'));
+        } finally {
+            process.env.PATH = PATH;
+            process.chdir(prevCwd);
+            fs.rmSync(cwd, { recursive: true, force: true });
+        }
+    });
+
+    test(`,fa typed as separate keys opens a hidden file (${how})`, async () => {
+        const cwd = finderProject();
+        fs.writeFileSync(path.join(cwd, '.hidden'), 'secret\n');
+        const prevCwd = process.cwd();
+        const PATH = process.env.PATH;
+        process.chdir(cwd);
+        if (!withRipgrep) process.env.PATH = '';
+        try {
+            const h = harness();
+            // leader, `f`, `a` as distinct keystrokes, not one burst string.
+            h.type(',');
+            h.type('f');
+            h.type('a');
+            assert.match(h.text(), /Find Files/, '`,fa` opens the picker');
+            await until('the hidden file', () => h.text().includes('.hidden'));
+            h.type('.hidden');
+            h.type('<CR>');
+            assert.equal(h.app.editor.filePath, path.join(cwd, '.hidden'), '`,fa` opens the hidden file');
+        } finally {
+            process.env.PATH = PATH;
+            process.chdir(prevCwd);
+            fs.rmSync(cwd, { recursive: true, force: true });
+        }
+    });
+
     test(`,fw searches as you type and jumps to a match (${how})`, () =>
         inProject(finderProject(), withRipgrep, async () => {
             const h = harness();

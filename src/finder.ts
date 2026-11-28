@@ -102,16 +102,33 @@ function ripgrep(
     };
 }
 
-/** Files under `root` that git doesn't ignore, without ripgrep. */
-function listFiles(root: string): string[] {
-    const git = spawnSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], {
-        cwd: root,
-        encoding: 'utf8',
-        windowsHide: true,
-        maxBuffer: 256 * 1024 * 1024,
-    });
+/** `.git` is never listed, even with hidden files. */
+function inGitDir(file: string): boolean {
+    return file.split(/[\\/]/).includes('.git');
+}
+
+/** A path with a hidden (dot) segment, as ripgrep's hidden filter sees it. */
+function isHidden(file: string): boolean {
+    return file.split(/[\\/]/).some((part) => part.startsWith('.'));
+}
+
+/** Files under `root`, without ripgrep. `hidden` also lists dotfiles;
+ * `noIgnore` also lists files `.gitignore` ignores; `.git` is never listed. */
+function listFiles(root: string, hidden = false, noIgnore = false): string[] {
+    const git = spawnSync(
+        'git',
+        ['ls-files', '--cached', '--others', ...(noIgnore ? [] : ['--exclude-standard']), '-z'],
+        {
+            cwd: root,
+            encoding: 'utf8',
+            windowsHide: true,
+            maxBuffer: 256 * 1024 * 1024,
+        },
+    );
     if (git.status === 0 && typeof git.stdout === 'string') {
-        return git.stdout.split('\0').filter((f) => f !== '' && fs.existsSync(path.join(root, f)));
+        return git.stdout
+            .split('\0')
+            .filter((f) => f !== '' && !inGitDir(f) && (hidden || !isHidden(f)) && fs.existsSync(path.join(root, f)));
     }
     // Not a repository: walk, skipping hidden files as ripgrep does.
     const out: string[] = [];
@@ -123,7 +140,8 @@ function listFiles(root: string): string[] {
             return;
         }
         for (const e of entries) {
-            if (e.name.startsWith('.')) continue;
+            if (e.name === '.git') continue;
+            if (!hidden && e.name.startsWith('.')) continue;
             const rel = dir === '' ? e.name : path.join(dir, e.name);
             if (e.isDirectory()) walk(rel);
             else if (e.isFile()) out.push(rel);
@@ -133,21 +151,37 @@ function listFiles(root: string): string[] {
     return out;
 }
 
-/** List the files under `root`, in batches. */
-export function findFiles(root: string, onFiles: (files: string[]) => void, onDone: (error?: string) => void): Search {
+/** List the files under `root`, in batches. `hidden` includes dotfiles
+ * (Telescope `find_files` with `hidden=true`); `noIgnore` also includes
+ * files `.gitignore` ignores (Telescope `no_ignore=true`); `.git` is never
+ * listed. */
+export function findFiles(
+    root: string,
+    onFiles: (files: string[]) => void,
+    onDone: (error?: string) => void,
+    hidden = false,
+    noIgnore = false,
+): Search {
     let cancelled = false;
     const search = ripgrep(
         root,
-        ['--files', '--color', 'never'],
+        // `--hidden` would list `.git` too; filter that out.
+        [
+            '--files',
+            '--color',
+            'never',
+            ...(hidden ? ['--hidden', '--glob', '!.git'] : []),
+            ...(noIgnore ? ['--no-ignore', '--no-ignore-vcs'] : []),
+        ],
         (lines) => {
-            const files = lines.filter((f) => f !== '' && !IGNORE.test(f));
+            const files = lines.filter((f) => f !== '' && !IGNORE.test(f) && !inGitDir(f));
             if (files.length > 0) onFiles(files);
         },
         onDone,
         () =>
             setImmediate(() => {
                 if (cancelled) return;
-                onFiles(listFiles(root).filter((f) => !IGNORE.test(f)));
+                onFiles(listFiles(root, hidden, noIgnore).filter((f) => !IGNORE.test(f)));
                 onDone();
             }),
     );
