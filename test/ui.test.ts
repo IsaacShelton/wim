@@ -368,6 +368,47 @@ test('file tree navigates directories', () => {
     fs.rmSync(root, { recursive: true });
 });
 
+test('file tree keeps the scroll inside the tree when it changes', () => {
+    const root = tempDir('tree-scroll');
+    // Enough collapsed folders that the last one sits at the top of the last
+    // page, with children below it.
+    for (let i = 0; i < 31; i++) fs.mkdirSync(path.join(root, `d${String(i).padStart(2, '0')}`));
+    for (let i = 0; i < 9; i++) fs.writeFileSync(path.join(root, 'd30', `f${i}.txt`), '');
+    const tree = new FileTree(root);
+    tree.setViewRows(10);
+    tree.select(30);
+    press(tree, '<CR>');
+    assert.equal(tree.rows.length, 40);
+
+    tree.scrollBy(1000);
+    assert.equal(tree.scroll, 30, 'scrolled to the last page');
+    press(tree, 'h');
+    assert.equal(tree.rows.length, 31, 'the folder closed');
+    assert.ok(tree.scroll <= tree.rows.length - 10, 'the scroll is not past the last page');
+    tree.scrollBy(1);
+    assert.equal(tree.scroll, tree.rows.length - 10, 'scrolling down reaches the bottom');
+
+    // Shrinking the view keeps the scroll inside it too.
+    tree.setViewRows(20);
+    assert.ok(tree.scroll <= tree.rows.length - 20);
+    fs.rmSync(root, { recursive: true });
+});
+
+test('file tree wheel scrolling is not undone by a repaint', () => {
+    const root = tempDir('tree-wheel');
+    for (let i = 0; i < 40; i++) fs.writeFileSync(path.join(root, `f${String(i).padStart(2, '0')}.txt`), '');
+    const tree = new FileTree(root);
+    tree.setViewRows(10);
+    tree.select(0);
+    tree.scrollBy(5);
+    assert.equal(tree.scroll, 5);
+    // Every frame asks for the same height; it must not pull the view back
+    // to the selection.
+    tree.setViewRows(10);
+    assert.equal(tree.scroll, 5, 'the wheel scroll is kept while the selection is out of view');
+    fs.rmSync(root, { recursive: true });
+});
+
 test('file tree hides git-ignored files', (t) => {
     const root = tempDir('tree-git');
     fs.mkdirSync(path.join(root, 'target/debug'), { recursive: true });
@@ -438,6 +479,27 @@ test('file tree colors names by git status', (t) => {
     tree.refreshGitStatus();
     assert.equal(status('src/a.rs'), 'Staged');
     fs.rmSync(root, { recursive: true });
+});
+
+test('the wheel scrolls the file tree without pulling it back to the selection', () => {
+    const dir = tempDir('app-tree-wheel');
+    for (let i = 0; i < 60; i++) fs.writeFileSync(path.join(dir, `f${String(i).padStart(2, '0')}.txt`), '');
+    const cwd = process.cwd();
+    process.chdir(dir);
+    try {
+        const h = harness();
+        h.type('<C-n>');
+        const tree = (h.app as unknown as { tree: FileTree }).tree;
+        assert.equal(tree.selected, 0);
+        // A wheel notch over the sidebar: three lines, in line mode.
+        h.send({ t: 'wheel', x: 10, y: 40, delta: 3, dx: 0, mode: 1, zoom: false });
+        assert.equal(tree.scroll, 3, 'the view scrolled, though the selection stayed at the top');
+        h.send({ t: 'wheel', x: 10, y: 40, delta: 100, dx: 0, mode: 1, zoom: false });
+        assert.equal(tree.scroll, tree.rows.length - 28, 'the last row is at the bottom');
+    } finally {
+        process.chdir(cwd);
+        fs.rmSync(dir, { recursive: true });
+    }
 });
 
 test('lines are diffed into hunks', () => {
@@ -569,6 +631,36 @@ test('the context lines show at the top once they are above the view', () => {
     h.type(':set wrap<CR>');
     assert.ok(bands().length > 0, 'the context still shows while lines wrap');
     h.type(':set nowrap<CR>');
+    process.chdir(cwd);
+    fs.rmSync(dir, { recursive: true });
+});
+
+test('context rows number from the cursor, like the other lines', () => {
+    const dir = tempDir('context-relative');
+    const file = path.join(dir, 'a.py');
+    const lines = ['class Foo:', '    def bar(self):'];
+    for (let i = 0; i < 60; i++) lines.push(`        x = ${i}`);
+    fs.writeFileSync(file, lines.join('\n') + '\n');
+    const cwd = process.cwd();
+    const h = harness(file);
+    const frame = (): DrawCmd[] => h.frames[h.frames.length - 1];
+    const gutter = (y: number): string[] =>
+        frame()
+            .filter((c): c is Extract<DrawCmd, ['text', ...unknown[]]> => c[0] === 'text' && c[2] === y && c[4] === theme.GUTTER)
+            .map((c) => String(c[3]));
+
+    h.type(':60<CR>');
+    assert.equal(h.app.editor.cursor.line, 59, 'the cursor is on the last line');
+    assert.ok(gutter(0).includes('59'), 'the class row counts 59 lines up');
+    assert.ok(gutter(20).includes('58'), 'the def row counts 58 lines up');
+    assert.ok(!gutter(0).includes('1'), 'no absolute number on a context row');
+
+    h.type(':set norelativenumber<CR>');
+    assert.ok(gutter(0).includes('1'), 'the absolute number with :set norelativenumber');
+    assert.ok(gutter(20).includes('2'));
+
+    h.type(':set relativenumber<CR>');
+    assert.ok(gutter(0).includes('59'), 'relative numbers come back');
     process.chdir(cwd);
     fs.rmSync(dir, { recursive: true });
 });

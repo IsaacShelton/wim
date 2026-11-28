@@ -117,7 +117,9 @@ export class FileTree {
     }
 
     setViewRows(rows: number): void {
-        this.viewRows = Math.max(rows, 1);
+        const next = Math.max(rows, 1);
+        if (next === this.viewRows) return;
+        this.viewRows = next;
         this.keepSelectionVisible();
     }
 
@@ -325,14 +327,26 @@ export class FileTree {
         this.select(j >= 0 ? j : i);
     }
 
+    /** The largest scroll: the last row at the bottom of the view. */
+    private maxScroll(): number {
+        return Math.max(this.rows.length - this.viewRows, 0);
+    }
+
+    /** Keep the scroll inside the rows. Opening or closing a folder changes
+     * `rows`, and a scroll past the new last page would leave the tree's end
+     * above the bottom of the sidebar. */
+    private clampScroll(): void {
+        this.scroll = Math.min(Math.max(this.scroll, 0), this.maxScroll());
+    }
+
     scrollBy(delta: number): void {
-        const max = Math.max(this.rows.length - this.viewRows, 0);
-        this.scroll = Math.min(Math.max(this.scroll + delta, 0), max);
+        this.scroll = Math.min(Math.max(this.scroll + delta, 0), this.maxScroll());
     }
 
     private keepSelectionVisible(): void {
         if (this.selected < this.scroll) this.scroll = this.selected;
         if (this.selected >= this.scroll + this.viewRows) this.scroll = this.selected + 1 - this.viewRows;
+        this.clampScroll();
     }
 
     handleKey(key: KeyInput): TreeAction {

@@ -86,6 +86,46 @@ test('match pair and paragraphs', () => {
     check('a\n|\nb', '{', '|a\n\nb');
 });
 
+test('match pair does not count brackets inside strings', () => {
+    check('|{ "}" }', '%', '{ "}" |}');
+    check('{ "}" |}', '%', '|{ "}" }');
+    check("|{ '}' }", '%', "{ '}' |}");
+    check('|{ `}` }', '%', '{ `}` |}');
+    check('|( ")" )', '%', '( ")" |)');
+    check('|[ "]" ]', '%', '[ "]" |]');
+    // Brackets inside strings don't add or remove depth.
+    check('|{ "}" { x } }', '%', '{ "}" { x } |}');
+    check('|{ "}" + "{" }', '%', '{ "}" + "{" |}');
+    // Escaped quotes don't end the string.
+    check('|{ "\\"}" }', '%', '{ "\\"}" |}');
+    check('|{ "\\\\" }', '%', '{ "\\\\" |}');
+    // Strings spanning lines.
+    check('|{\n  "s": "}"\n}', '%', '{\n  "s": "}"\n|}');
+    check('|{\n  `}`\n}', '%', '{\n  `}`\n|}');
+    // A bracket inside a string is not itself a bracket.
+    check('{ "}" |}', '%', '|{ "}" }');
+    // Nothing changes for brackets outside strings.
+    check('|(a [b])', '%', '(a [b]|)');
+});
+
+test('match pair uses string syntax of the buffer language', () => {
+    const run = (filePath: string, text: string, keys: string, from: number): number => {
+        const ed = Editor.fromText(text, new MemoryClipboard());
+        ed.filePath = filePath;
+        ed.cursor = pos(0, from);
+        ed.updateWantCol();
+        ed.handleKeys(parseKeys(keys));
+        return ed.cursor.line * 1000 + ed.cursor.col;
+    };
+    // JSON: `}` inside a string doesn't count.
+    assert.equal(run('x.json', '{ "}" }', '%', 0), 6);
+    // Rust: lifetimes aren't strings, `}` inside a string doesn't count.
+    const rust = `fn f<'a>(x: &'a str) -> &'a str {\n    let s = "}";\n    x\n}`;
+    assert.equal(run('x.rs', rust, '%', rust.indexOf('{')), 3000);
+    // JavaScript: template literals.
+    assert.equal(run('x.js', '{ `}` }', '%', 0), 6);
+});
+
 test('delete and change', () => {
     check('|foo bar baz', 'dw', '|bar baz');
     check('foo |bar\nbaz', 'dw', 'foo| \nbaz');

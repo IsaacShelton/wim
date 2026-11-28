@@ -1,5 +1,6 @@
 // Cursor motions.
 
+import * as highlight from '../highlight';
 import { Buffer, Pos, isWhitespace, pos, posEq } from './buffer';
 import { switchToBufferQuietly, openFile } from './buffers';
 import { FindKind, Motion, findForward, findReversed, findTill } from './command';
@@ -166,11 +167,17 @@ function findInLine(
     return col;
 }
 
-export function matchingPair(buf: Buffer, from: Pos): Pos | undefined {
+/** The `%` motion. Finds the bracket at or after `from` on its line and
+ * jumps to its match, not counting brackets that are part of a string.
+ * `lang` (detected from the buffer's file name) refines what counts as a
+ * string; without it a language-agnostic scanner is used. */
+export function matchingPair(buf: Buffer, from: Pos, lang?: highlight.Language): Pos | undefined {
+    const inString = stringMask(buf, lang);
+    const inside = (p: Pos): boolean => inString[p.line]?.[p.col] === true;
     const line = buf.line(from.line);
     let col = -1;
     for (let j = from.col; j < line.length; j++) {
-        if ('()[]{}'.includes(line[j])) {
+        if ('()[]{}'.includes(line[j]) && !inside(pos(from.line, j))) {
             col = j;
             break;
         }
@@ -186,6 +193,7 @@ export function matchingPair(buf: Buffer, from: Pos): Pos | undefined {
         const q = forward ? advance(buf, p) : retreat(buf, p);
         if (!q) return undefined;
         p = q;
+        if (inside(p)) continue;
         const x = buf.charAt(p);
         if (x === (forward ? open : close)) {
             depth += 1;
@@ -194,6 +202,81 @@ export function matchingPair(buf: Buffer, from: Pos): Pos | undefined {
             depth -= 1;
         }
     }
+}
+
+/** Whether each character of the buffer is inside a string, one row per
+ * line. With a known `lang`, string extents come from the syntax
+ * highlighter (so comments, escapes, triple quotes, multiline strings and
+ * e.g. Rust lifetimes are all handled); otherwise a small
+ * language-agnostic scanner is used. */
+function stringMask(buf: Buffer, lang: highlight.Language | undefined): boolean[][] {
+    const mask: boolean[][] = [];
+    if (lang !== undefined) {
+        let state: highlight.State = highlight.NORMAL;
+        for (let lineNo = 0; lineNo < buf.lineCount(); lineNo++) {
+            const line = buf.line(lineNo);
+            const [spans, next] = highlight.highlightLine(lang, line, state);
+            const row = new Array<boolean>(line.length).fill(false);
+            for (const [s, e, token] of spans) {
+                if (token !== 'String') continue;
+                for (let k = Math.max(s, 0); k < Math.min(e, line.length); k++) row[k] = true;
+            }
+            mask.push(row);
+            state = next;
+        }
+        return mask;
+    }
+    // Language-agnostic fallback: strings in "...", '...' or `...`, with
+    // backslash escapes. Non-backtick strings end at end of line; backticks
+    // may span lines. A `'` counts as a quote only if it can close on the
+    // same line (so apostrophes and lifetimes don't start strings).
+    let quote: string | undefined;
+    let escaped = false;
+    for (let lineNo = 0; lineNo < buf.lineCount(); lineNo++) {
+        const line = buf.line(lineNo);
+        const row = new Array<boolean>(line.length).fill(false);
+        for (let col = 0; col < line.length; col++) {
+            const c = line[col];
+            if (quote !== undefined) {
+                row[col] = true;
+                if (escaped) {
+                    escaped = false;
+                } else if (c === '\\') {
+                    escaped = true;
+                } else if (c === quote) {
+                    quote = undefined;
+                }
+                continue;
+            }
+            if (c === '"' || c === '`') {
+                quote = c;
+            } else if (c === "'" && canCloseApostrophe(line, col)) {
+                quote = c;
+            }
+        }
+        if (quote !== undefined && quote !== '`') quote = undefined;
+        escaped = false;
+        mask.push(row);
+    }
+    return mask;
+}
+
+/** Whether a `'` at `line[col]` has a closing `'` later on the line. A
+ * closing `'` followed by an identifier character doesn't count, so
+ * `'a` lifetimes don't start a string. */
+function canCloseApostrophe(line: readonly string[], col: number): boolean {
+    for (let j = col + 1; j < line.length; j++) {
+        if (line[j] === '\\') {
+            j += 1;
+        } else if (line[j] === "'" && !isIdent(line[j + 1] ?? '')) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function isIdent(c: string): boolean {
+    return /^[\p{L}\p{N}_]$/u.test(c);
 }
 
 /** Evaluate a motion from the cursor. `forOp` is set when the motion is the
@@ -301,7 +384,7 @@ export function evalMotion(
                 const line = Math.max(Math.ceil((Math.min(count, 100) * buf.lineCount()) / 100) - 1, 0);
                 return target(firstNonBlank(line), 'Linewise');
             }
-            const p = matchingPair(buf, cur);
+            const p = matchingPair(buf, cur, highlight.detect(ed.filePath));
             return p && target(p, 'Inclusive');
         }
         case 'ParagraphForward': {

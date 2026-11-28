@@ -3496,9 +3496,11 @@ class Painter {
             }
             const semantic = v.semantic(line, chars);
             if (semantic) spans = highlight.overlaySpans(spans, semantic, chars.length);
-            // The absolute number: these lines are not where a relative one
-            // would count from.
-            if (numbers) this.textRight(v.area.left + (v.gutterCols - 1) * cw, y, String(line + 1), theme.GUTTER);
+            // Relative numbers, counting from the cursor like every other
+            // line. A context row is never the cursor's, so it never shows
+            // the absolute number in its place.
+            const label = this.ed.options.relativenumber ? String(Math.abs(line - v.cursor.line)) : String(line + 1);
+            if (numbers) this.textRight(v.area.left + (v.gutterCols - 1) * cw, y, label, theme.GUTTER);
             this.lineText(v, chars, spans, y, 0, v.wrap ? v.cols : v.cols + 1);
         });
         // A line under the rows, to set them off from the text below.
