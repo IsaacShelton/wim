@@ -385,6 +385,27 @@ test('file tree hides git-ignored files', (t) => {
     fs.rmSync(root, { recursive: true });
 });
 
+test('file tree can show hidden files', (t) => {
+    const root = tempDir('tree-hidden');
+    fs.mkdirSync(path.join(root, '.git'));
+    fs.mkdirSync(path.join(root, 'target'));
+    fs.writeFileSync(path.join(root, '.DS_Store'), '');
+    fs.writeFileSync(path.join(root, '.gitignore'), 'target/\n');
+    fs.writeFileSync(path.join(root, 'main.rs'), '');
+    if (spawnSync('git', ['init', '-q', root]).status !== 0) {
+        t.skip('git is not available');
+        return;
+    }
+    const tree = new FileTree(root);
+    assert.deepEqual(names(tree), ['.gitignore', 'main.rs'], 'hidden entries are not shown');
+    tree.toggleHidden();
+    assert.deepEqual(names(tree), ['.git', 'target', '.DS_Store', '.gitignore', 'main.rs'], 'hidden entries are shown');
+    assert.equal(tree.showHidden, true);
+    tree.toggleHidden();
+    assert.deepEqual(names(tree), ['.gitignore', 'main.rs'], 'hidden entries are hidden again');
+    fs.rmSync(root, { recursive: true });
+});
+
 test('file tree colors names by git status', (t) => {
     const root = tempDir('tree-status');
     const git = (...args: string[]) => spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args]);
@@ -1704,6 +1725,27 @@ test('right-clicking empty tree space reveals the tree folder', () => {
         const at = h.frames[h.frames.length - 1].find((c) => c[0] === 'text' && c[3] === 'Reveal in Folder')!;
         h.send({ t: 'mouse', kind: 'down', x: Number(at[1]) + 5, y: Number(at[2]) + 5 });
         assert.deepEqual(revealed, [dir], 'the tree root is revealed');
+    } finally {
+        process.chdir(cwd);
+        fs.rmSync(dir, { recursive: true });
+    }
+});
+
+test('right-clicking the tree offers to show hidden files', () => {
+    const dir = tempDir('app-tree-hidden');
+    fs.writeFileSync(path.join(dir, '.DS_Store'), '');
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'alpha\n');
+    const cwd = process.cwd();
+    process.chdir(dir);
+    try {
+        const h = harness(undefined, [], {});
+        h.type('<C-n>');
+        h.send({ t: 'context', x: 10, y: 5 });
+        assert.ok(drawn(h).includes('Show Hidden Files'), 'the tree has a show hidden files option');
+        assert.ok(!drawn(h).some((d) => d.includes('.DS_Store')), 'hidden files are not shown');
+        const at = h.frames[h.frames.length - 1].find((c) => c[0] === 'text' && c[3] === 'Show Hidden Files')!;
+        h.send({ t: 'mouse', kind: 'down', x: Number(at[1]) + 5, y: Number(at[2]) + 5 });
+        assert.ok(drawn(h).includes('.DS_Store'), 'hidden files are shown');
     } finally {
         process.chdir(cwd);
         fs.rmSync(dir, { recursive: true });

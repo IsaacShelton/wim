@@ -211,7 +211,8 @@ toggles a folder, `l` expands, `h` or `<BS>` collapses or goes to the parent, `a
 selected folder (or the selected file's folder; a trailing `/` makes a folder, and missing
 folders are made too), `r` renames the selected file or folder, `dd` deletes the selected file or folder (with everything in it) after
 asking `(y/n)`, `R` re-reads the disk, `q` hides it, `<Esc>` returns to the editor. Ctrl+h / Ctrl+l (or `<C-w>h`, `<C-w>l`, `<C-w>w`)
-move focus between the tree and the editor. Clicking works too.
+move focus between the tree and the editor. Clicking works too. Right-clicking a row opens a menu:
+Reveal in Folder, and Show Hidden Files to reveal hidden entries (`.git`, `.DS_Store`, git-ignored files).
 
 Names in the tree are colored by their git status: untracked green, staged cyan (teal in Nord),
 modified orange and conflicted red; a folder takes the color of what changed inside it. The open

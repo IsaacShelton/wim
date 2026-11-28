@@ -1022,7 +1022,7 @@ export class WimApp {
             }
             case 'Rename': {
                 const from = action.path;
-                this.picker = new Picker<never>('Rename', () => {}, {
+                this.picker = new Picker<never>('Rename', () => { }, {
                     initialQuery: this.tree.relative(from),
                     onInput: (name) => {
                         if (name.trim() === '') return;
@@ -1037,7 +1037,7 @@ export class WimApp {
                 break;
             }
             case 'Create':
-                this.picker = new Picker<never>('Create File', () => {}, {
+                this.picker = new Picker<never>('Create File', () => { }, {
                     initialQuery: this.tree.promptPath(action.dir),
                     onInput: (name) => {
                         if (name.trim() === '') return;
@@ -2149,7 +2149,10 @@ export class WimApp {
             const index = this.tree.scroll + Math.floor((y - layout.sidebar.top) / layout.lineH);
             const row = this.tree.rows[index];
             if (row) this.tree.select(index);
-            items.push({ action: 'reveal', label: 'Reveal in Folder', path: row?.path ?? this.tree.rootPath });
+            items.push(
+                { action: 'reveal', label: 'Reveal in Folder', path: row?.path ?? this.tree.rootPath },
+                { action: 'showHidden', label: 'Show Hidden Files', checked: this.tree.showHidden },
+            );
         } else if (contains(layout.textArea, x, y) || layout.windows.some((w) => contains(w.area, x, y))) {
             const hit = layout.windows.find((w) => contains(w.area, x, y));
             if (hit && (hit.win !== this.windows.active || this.focus !== 'Editor')) {
@@ -2206,6 +2209,9 @@ export class WimApp {
                 break;
             case 'reveal':
                 if (item.path !== undefined) (this.opts.revealPath ?? revealInFolder)(item.path);
+                break;
+            case 'showHidden':
+                this.tree.toggleHidden();
                 break;
         }
     }
@@ -2584,9 +2590,9 @@ export class WimApp {
         if (this.frameTimer) clearTimeout(this.frameTimer);
         this.frameTimer = animating
             ? setTimeout(() => {
-                  this.frameTimer = undefined;
-                  this.render();
-              }, FALLBACK_FRAME)
+                this.frameTimer = undefined;
+                this.render();
+            }, FALLBACK_FRAME)
             : undefined;
         const modified = this.editor.isModified() ? ' [+]' : '';
         const title = `${this.editor.fileName()}${modified} - Wim`;
@@ -3004,11 +3010,11 @@ interface Pane {
     name: string;
     modified: boolean;
     content:
-        | { t: 'Text'; view: TextView }
-        | { t: 'Image'; file: string; image: ImageInfo; placement: Placement | undefined }
-        | { t: 'Audio'; file: string; info: AudioInfo }
-        /** A Markdown file's rendered view, from row `top`, `cols` wide. */
-        | { t: 'Markdown'; rows: MdRow[]; top: number; cols: number };
+    | { t: 'Text'; view: TextView }
+    | { t: 'Image'; file: string; image: ImageInfo; placement: Placement | undefined }
+    | { t: 'Audio'; file: string; info: AudioInfo }
+    /** A Markdown file's rendered view, from row `top`, `cols` wide. */
+    | { t: 'Markdown'; rows: MdRow[]; top: number; cols: number };
 }
 
 /** The display column of `col` on `line`, with tabs `tabstop` wide (as
@@ -3085,7 +3091,7 @@ class Painter {
         private readonly ed: Editor,
         private readonly layout: Layout,
         private readonly st: PaintState,
-    ) {}
+    ) { }
 
     private rect(r: Rect, color: string, radius = 0): void {
         if (r.right > r.left && r.bottom > r.top) {
@@ -3882,16 +3888,16 @@ class Painter {
         const filetype = image
             ? `${image.format}${image.width > 0 ? ` ${image.width}×${image.height}` : ''}  ${formatBytes(image.bytes)}${zoom}`
             : audio
-              ? `${audio.format}  ${formatBytes(audio.bytes)}`
-              : (highlight.detect(ed.filePath)?.name ?? '');
+                ? `${audio.format}  ${formatBytes(audio.bytes)}`
+                : (highlight.detect(ed.filePath)?.name ?? '');
         const pending = this.st.mapPending.map(keyToString).join('') + ed.pendingKeys();
         // An image or sound has no cursor or lines to place.
         const where =
             image || audio
                 ? ''
                 : markdown
-                  ? `   ${position}`
-                  : `   ${cursor.line + 1}:${ed.displayCol(cursor.line, cursor.col) + 1}   ${position}`;
+                    ? `   ${position}`
+                    : `   ${cursor.line + 1}:${ed.displayCol(cursor.line, cursor.col) + 1}   ${position}`;
         const right = `${pending}   ${filetype}${where} `;
         this.textRight(r.right - cw, r.top, right, theme.FG);
 

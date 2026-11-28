@@ -16,7 +16,7 @@ import * as path from 'node:path';
 import { KeyInput } from './editor/keys';
 import { stripPrefix } from './paths';
 
-/** Entries never shown in the tree. */
+/** Entries never shown in the tree, unless `showHidden`. */
 const HIDDEN = ['.git', '.DS_Store'];
 
 /** Names always underlined, as nvim-tree's `special_files` default. */
@@ -64,6 +64,8 @@ export class FileTree {
     private listings = new Map<string, Entry[]>();
     /** Paths git ignores, hidden like nvim-tree's `git_ignored` filter. */
     private ignored: Set<string>;
+    /** Whether hidden entries (`.git`, `.DS_Store`, git-ignored) are shown. */
+    showHidden = false;
     /** Changed paths, and the directories holding them. */
     private status = new Map<string, GitStatus>();
     /** Directories git doesn't track: everything in them is untracked. */
@@ -119,6 +121,13 @@ export class FileTree {
         this.keepSelectionVisible();
     }
 
+    /** Show or hide hidden entries (`.git`, `.DS_Store`, git-ignored). */
+    toggleHidden(): void {
+        this.showHidden = !this.showHidden;
+        this.listings.clear();
+        this.rebuild();
+    }
+
     /** Re-read directories from disk. */
     refresh(): void {
         this.gitPending = false;
@@ -156,7 +165,7 @@ export class FileTree {
         try {
             entries = fs
                 .readdirSync(dir)
-                .filter((name) => !HIDDEN.includes(name) && !this.ignored.has(path.join(dir, name)))
+                .filter((name) => this.showHidden || (!HIDDEN.includes(name) && !this.ignored.has(path.join(dir, name))))
                 .map((name): Entry => [name, isDirectory(path.join(dir, name))]);
         } catch {
             // Unreadable directories show as empty.
