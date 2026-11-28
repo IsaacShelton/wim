@@ -901,6 +901,13 @@ function connect(): void {
 }
 
 async function start(): Promise<void> {
+    // Don't hold up the editor on fonts: the system monospace font measures
+    // `M` the same with or without the icon font, and `connect` only needs
+    // correct grid metrics. Connect and paint first, then re-measure and
+    // repaint once the (possibly slow, possibly uncached) icon font is in.
+    measure();
+    draw();
+    connect();
     // Measure only once the fonts are in, or the grid would be off.
     try {
         await document.fonts.load(font());
@@ -908,9 +915,7 @@ async function start(): Promise<void> {
     } catch {
         // Fall back to whatever fonts are available.
     }
-    measure();
-    draw();
-    connect();
+    resize();
 }
 
 void start();

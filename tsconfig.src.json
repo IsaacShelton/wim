@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "include": [
+    "src/**/*.ts"
+  ],
+  "exclude": [
+    "src/ui"
+  ],
+  "compilerOptions": {
+    "composite": true
+  }
+}
