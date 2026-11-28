@@ -82,7 +82,7 @@ export class Dashboard {
     visibleRows = MAX_ROWS;
     /** A problem with the last choice, shown in the footer. */
     message: string | undefined;
-    private readonly items: DashboardItem[];
+    private items: DashboardItem[];
     private wheelLines = 0;
 
     constructor(items: readonly DashboardItem[]) {
@@ -98,6 +98,13 @@ export class Dashboard {
     /** Type text into the search box (Cmd+V). */
     paste(text: string): void {
         this.setQuery(this.query + text.split('\n')[0]);
+    }
+
+    /** Forget a project, keeping the query and the selection in place. */
+    remove(dir: string): void {
+        this.items = this.items.filter((item) => item.dir !== dir);
+        this.filtered = this.filter();
+        this.keepSelectionVisible();
     }
 
     /** Handle a key. Returns the chosen item, `'cancel'` for Esc, or

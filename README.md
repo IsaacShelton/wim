@@ -223,12 +223,14 @@ Starting Wim without a file or folder (`wim`) shows the dashboard instead of ass
 folder: a list of the projects opened recently, most recent first. Type to fuzzy-filter it, use
 the arrow keys (or `Ctrl+n`/`Ctrl+p`, Tab, PageUp/PageDown) to choose, and press Enter to open
 the project; clicking a row works too, and hovering selects it. The mouse wheel scrolls the list.
+Press `d` on a project to remove it from the recent list, after a y/n confirmation.
 **Open Project Folder…**, at the end of the list, asks the system for a folder. Esc leaves the
 dashboard for the current folder, and `:Dashboard` shows it again later. Starting Wim with a
 file or a folder (`wim some/file`, `wim .`) goes straight to it, as before.
 
 `,k` opens the project menu, a Telescope-style picker. It lists the folders Wim has opened before,
-most recent first, and choosing one switches to it. **Open Project Folder…** asks the system for a folder (macOS's
+most recent first, and choosing one switches to it; `d` removes the selected one from the list,
+after a y/n confirmation. **Open Project Folder…** asks the system for a folder (macOS's
 folder chooser, Windows's folder browser, or zenity/kdialog on Linux; Wim browses inside its own
 window if none is available) and switches Wim to the chosen folder, closing the old project's
 buffers first. **Close Project Folder** closes those buffers and leaves Wim running with no
@@ -490,7 +492,7 @@ Normal-mode mappings don't apply in the middle of a command, so `f,` still finds
 | Ctrl+PageDown / Ctrl+PageUp | Terminal | Next / previous terminal tab |
 | `,th` | Normal | Switch between Wim's colors (One Dark) and Nord |
 | `,tw` | Normal | Turn line wrapping on or off (`:set wrap!`) |
-| `,k` | Normal | The project menu: switch to a recent project, open another folder, close the current one, or open Wim's configuration |
+| `,k` | Normal | The project menu: switch to a recent project, open another folder, close the current one, or open Wim's configuration (`d` removes a recent project, with confirmation) |
 | Ctrl+y | Normal | Forward in the jump list (`<C-i>`, which is Tab in a terminal) |
 | `,w` `,b` `,e` `,ge` | Normal, Visual, after an operator | Like `w`, `b`, `e`, `ge` for subwords (nvim-spider): camelCase humps, snake_case parts and digit runs; single punctuation is skipped |
 | `,;` `,o` `,'` | Normal | `:w` |

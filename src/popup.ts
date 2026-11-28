@@ -487,6 +487,9 @@ export interface PickerOptions<T> {
     preview?: boolean;
     /** Called when the picker closes, however it closes. */
     onClose?: () => void;
+    /** Called for a plain `d` with the selected item's value. Return true to
+     * consume the key, so `d` can act on the selection instead of filtering. */
+    onDelete?: (value: T | undefined) => boolean;
 }
 
 /** A Telescope-style list to choose from, filtered by typing. */
@@ -629,6 +632,10 @@ export class Picker<T> {
                 this.onAccept(item.value);
             }
             return false;
+        }
+        if (!key.ctrl && !key.alt && key.key === 'd') {
+            const item = this.filtered[this.selected];
+            if (this.opts.onDelete?.(item?.value)) return true;
         }
         const ctrl = key.ctrl ? key.key : undefined;
         if (key.key === 'Down' || key.key === 'Tab' || ctrl === 'n' || ctrl === 'j') this.move(1);

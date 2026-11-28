@@ -833,7 +833,7 @@ for (const withRipgrep of [true, false]) {
             // `,fa` lists hidden files, but never `.git`.
             const h = harness();
             h.type(',fa');
-            assert.match(h.text(), /Find Files/);
+            assert.match(h.text(), /Find All Files/);
             await until('the files', () => h.text().includes('.hidden') && h.text().includes('.config'));
             // `,fa` also lists files `.gitignore` hides.
             await until('the gitignored files', () => h.text().includes('.hidden-ignored') && h.text().includes('ignored-dir'));
@@ -864,7 +864,7 @@ for (const withRipgrep of [true, false]) {
             h.type(',');
             h.type('f');
             h.type('a');
-            assert.match(h.text(), /Find Files/, '`,fa` opens the picker');
+            assert.match(h.text(), /Find All Files/, '`,fa` opens the picker');
             await until('the hidden file', () => h.text().includes('.hidden'));
             h.type('.hidden');
             h.type('<CR>');
@@ -1966,6 +1966,34 @@ test('the project menu switches to a recent project', () => {
     }
 });
 
+test('d in the project menu removes a recent project after confirmation', () => {
+    const current = tempDir('menu-remove-current');
+    const recent = tempDir('menu-remove-recent');
+    const cwd = process.cwd();
+    const recents = new MemoryRecentProjects();
+    process.chdir(current);
+    try {
+        const h = harness(undefined, [], { recentProjects: recents });
+        recents.add(recent);
+        h.type(',k');
+        h.type('<Down>');
+        h.type('d');
+        assert.ok(drawn(h).some((line) => line.includes(`Remove "${path.basename(recent)}"`) && line.includes('(y/n)')), 'the menu asks before removing');
+        h.type('n');
+        assert.deepEqual(recents.list(), [recent, current], 'n keeps the entry');
+        assert.ok(drawn(h).some((line) => line.includes(path.basename(recent))), 'the entry stays in the menu');
+        h.type('d');
+        h.type('y');
+        assert.deepEqual(recents.list(), [current], 'y forgets the entry');
+        assert.ok(!drawn(h).some((line) => line.includes(path.basename(recent))), 'the entry leaves the menu');
+        assert.ok(drawn(h).includes(' Project '), 'the menu stays open');
+    } finally {
+        process.chdir(cwd);
+        fs.rmSync(current, { recursive: true });
+        fs.rmSync(recent, { recursive: true });
+    }
+});
+
 test('the dashboard lists recent projects and opens one by fuzzy search', () => {
     const start = tempDir('dashboard-start');
     const alpha = tempDir('dashboard-alpha');
@@ -1989,6 +2017,39 @@ test('the dashboard lists recent projects and opens one by fuzzy search', () => 
         assert.equal(process.cwd(), beta);
         assert.equal(h.app.dashboard, undefined, 'the dashboard closes');
         assert.ok(drawn(h).includes('beta.txt'), 'the chosen project is shown');
+    } finally {
+        process.chdir(cwd);
+        fs.rmSync(start, { recursive: true });
+        fs.rmSync(alpha, { recursive: true });
+        fs.rmSync(beta, { recursive: true });
+    }
+});
+
+test('d on the dashboard removes the selected recent project after confirmation', () => {
+    const start = tempDir('dashboard-remove-start');
+    const alpha = tempDir('dashboard-remove-alpha');
+    const beta = tempDir('dashboard-remove-beta');
+    const cwd = process.cwd();
+    const recents = new MemoryRecentProjects();
+    recents.add(alpha);
+    recents.add(beta);
+    process.chdir(start);
+    try {
+        const h = harness(undefined, [], { dashboard: true, recentProjects: recents });
+        // Starting Wim in `start` makes it the newest recent project.
+        assert.equal(h.app.dashboard!.filtered[1].dir, beta);
+        h.type('<Down>');
+        h.type('d');
+        assert.ok(drawn(h).some((line) => line.includes(`Remove "${path.basename(beta)}"`) && line.includes('(y/n)')), 'the dashboard asks before removing');
+        h.type('n');
+        assert.deepEqual(recents.list(), [start, beta, alpha], 'n keeps the entry');
+        assert.equal(h.app.dashboard!.selected, 1);
+        h.type('d');
+        h.type('y');
+        assert.deepEqual(recents.list(), [start, alpha], 'y forgets the entry');
+        assert.equal(h.app.dashboard!.filtered[1].dir, alpha, 'the entry leaves the dashboard');
+        assert.ok(!drawn(h).some((line) => line.includes(path.basename(beta))));
+        assert.ok(!drawn(h).some((line) => line.includes('(y/n)')), 'the prompt is gone');
     } finally {
         process.chdir(cwd);
         fs.rmSync(start, { recursive: true });

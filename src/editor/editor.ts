@@ -238,6 +238,15 @@ export class Editor {
         this.message = { text: this.question.text, error: false };
     }
 
+    /** Whether `key` answers the pending question, without answering it. A
+     * focus that keeps control (the dashboard, a picker) can ask this before
+     * using the key for itself. */
+    answersQuestion(key: KeyInput): boolean {
+        if (!this.question) return false;
+        const c = charOf(key);
+        return c === 'y' || c === 'Y' || c === 'n' || c === 'N' || key.key === 'Esc';
+    }
+
     /** Answer the question with a key: `y` (or `Y`) is yes, anything else
      * no. Returns whether the key was the answer: `y`, `n` and Esc are;
      * another key (`:` for `:q!`, say) is left to do what it does. */

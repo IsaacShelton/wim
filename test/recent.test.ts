@@ -37,6 +37,28 @@ test('only the twenty newest projects are remembered', () => {
     assert.equal(list[19], path.join(os.tmpdir(), 'project-5'));
 });
 
+test('a removed project is forgotten, also after a restart', () => {
+    const { dir, file } = tempState();
+    try {
+        const recents = new FileRecentProjects(file);
+        recents.add(path.join(dir, 'one'));
+        recents.add(path.join(dir, 'two'));
+        recents.remove(path.join(dir, 'one'));
+        assert.deepEqual(recents.list(), [path.join(dir, 'two')]);
+        assert.deepEqual(new FileRecentProjects(file).list(), [path.join(dir, 'two')], 'the removal is saved');
+    } finally {
+        fs.rmSync(dir, { recursive: true });
+    }
+});
+
+test('removing a project that is not remembered changes nothing', () => {
+    const recents = new MemoryRecentProjects();
+    const kept = path.join(os.tmpdir(), 'wim-recent-kept');
+    recents.add(kept);
+    recents.remove(path.join(os.tmpdir(), 'wim-recent-other'));
+    assert.deepEqual(recents.list(), [kept]);
+});
+
 test('a malformed recent projects file is empty', () => {
     const { dir, file } = tempState();
     try {

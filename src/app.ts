@@ -269,6 +269,8 @@ export class WimApp {
     private readonly signature: SignatureHelp;
     /** A picker (references, symbols, code actions...) has the keyboard. */
     private picker: Picker<never> | undefined;
+    /** A y/n prompt from `d` in a project list is waiting for its answer. */
+    private removingRecent = false;
     /** Where focus goes when the picker closes for a project change (the
      * picker's own cleanup would otherwise move it to the editor). */
     private pickerFocus: Focus | undefined;
@@ -623,8 +625,23 @@ export class WimApp {
 
     private key(key: KeyInput, raw = key): void {
         this.closeWarned = false;
+        // The dashboard and the project menu keep the keyboard while asking
+        // whether to remove a project, so their y/n answer is taken here,
+        // before either uses the key for itself.
+        if (this.removingRecent && !this.editor.question) this.removingRecent = false;
+        if (this.removingRecent && this.editor.question && this.editor.answersQuestion(key)) {
+            this.editor.answer(key);
+            this.mapPending = [];
+            return;
+        }
         if (this.dashboardState) {
-            const choice = this.dashboardState.key(key);
+            const dashboard = this.dashboardState;
+            if (keyIs(key, 'd')) {
+                const item = dashboard.filtered[dashboard.selected];
+                if (item && !item.pickFolder) this.askRemoveRecent(item.dir, item.label, () => dashboard.remove(item.dir));
+                return;
+            }
+            const choice = dashboard.key(key);
             if (choice === 'cancel') this.dashboardState = undefined;
             else if (choice !== undefined) this.openDashboardItem(choice);
             return;
@@ -639,8 +656,9 @@ export class WimApp {
             return;
         }
         // A question on the command line (from the editor or the tree) is
-        // answered by the next key.
-        if (this.editor.question && this.editor.answer(key)) {
+        // answered by the next key. A project-removal prompt stays open while
+        // the picker is navigated.
+        if (!this.removingRecent && this.editor.question && this.editor.answer(key)) {
             this.mapPending = [];
             return;
         }
@@ -2237,6 +2255,20 @@ export class WimApp {
         return true;
     }
 
+    /** Ask before forgetting a recent project, then refresh the list that
+     * showed it. The prompt goes on the command line for the project menu;
+     * the dashboard draws it in its footer instead. */
+    private askRemoveRecent(dir: string, label: string, after: () => void): void {
+        if (this.editor.question) return;
+        this.removingRecent = true;
+        this.editor.ask(`Remove "${label}" from recent projects?`, () => {
+            this.removingRecent = false;
+            this.recents.remove(dir);
+            after();
+            this.editor.setMessage('Removed from recent projects');
+        });
+    }
+
     /** Open what was chosen on the dashboard. */
     private openDashboardItem(item: DashboardItem): void {
         if (item.pickFolder) {
@@ -2279,25 +2311,29 @@ export class WimApp {
         this.press = undefined;
         const folderIcon: [string, string] | undefined = this.icons ? [icons.FOLDER_CLOSED, theme.TREE_FOLDER_ICON] : undefined;
         const here = currentDir();
-        const items: PickerItem<ProjectAction>[] = [
-            { label: 'Open Project Folder…', detail: 'Choose a folder', icon: folderIcon, value: { t: 'open' } },
-        ];
-        // Recent projects follow, after the one that is open, so the menu can
-        // switch between them as Telescope's `oldfiles` does.
-        for (const dir of this.recents.list()) {
-            if (this.projectOpen && dir === here) continue;
-            items.push({
-                label: baseName(dir) || dir,
-                detail: displayName(dir),
-                icon: folderIcon,
-                value: { t: 'switch', dir },
-            });
-        }
-        if (this.projectOpen) {
-            items.push({ label: 'Close Project Folder', detail: displayName(here), icon: folderIcon, value: { t: 'close' } });
-        }
-        items.push({ label: 'Open Configuration', detail: 'wim.config.json', icon: this.fileIcon('wim.config.json'), value: { t: 'config' } });
-        const picker = new Picker<ProjectAction>(
+        const buildItems = (): PickerItem<ProjectAction>[] => {
+            const items: PickerItem<ProjectAction>[] = [
+                { label: 'Open Project Folder…', detail: 'Choose a folder', icon: folderIcon, value: { t: 'open' } },
+            ];
+            // Recent projects follow, after the one that is open, so the menu
+            // can switch between them as Telescope's `oldfiles` does.
+            for (const dir of this.recents.list()) {
+                if (this.projectOpen && dir === here) continue;
+                items.push({
+                    label: baseName(dir) || dir,
+                    detail: displayName(dir),
+                    icon: folderIcon,
+                    value: { t: 'switch', dir },
+                });
+            }
+            if (this.projectOpen) {
+                items.push({ label: 'Close Project Folder', detail: displayName(here), icon: folderIcon, value: { t: 'close' } });
+            }
+            items.push({ label: 'Open Configuration', detail: 'wim.config.json', icon: this.fileIcon('wim.config.json'), value: { t: 'config' } });
+            return items;
+        };
+        let picker: Picker<ProjectAction> | undefined;
+        picker = new Picker<ProjectAction>(
             'Project',
             (action) => {
                 if (action.t === 'open') this.openProjectFolder();
@@ -2305,9 +2341,17 @@ export class WimApp {
                 else if (action.t === 'close') this.closeProject();
                 else this.openConfig();
             },
-            { message: 'No project actions' },
+            {
+                message: 'No project actions',
+                onDelete: (action) => {
+                    if (this.editor.question || !action || action.t !== 'switch') return false;
+                    const label = baseName(action.dir) || action.dir;
+                    this.askRemoveRecent(action.dir, label, () => picker?.setItems(buildItems(), 'No project actions', true));
+                    return true;
+                },
+            },
         );
-        picker.setItems(items);
+        picker.setItems(buildItems());
         this.picker = picker as unknown as Picker<never>;
     }
 
@@ -3598,8 +3642,10 @@ class Painter {
             }
         }
 
-        // Keys, and how many projects the query leaves (or the last problem).
-        this.text(geo.left, geo.footerTop, '↑ ↓ choose    Enter open    Esc close', theme.COMMENT);
+        // Keys, or the y/n question: the dashboard paints over the command
+        // line, so the prompt has to be shown here.
+        const question = this.ed.question?.text;
+        this.text(geo.left, geo.footerTop, question ?? '↑ ↓ choose    d remove    Enter open    Esc close', question ? theme.FG : theme.COMMENT);
         const count = `${d.filtered.length} project${d.filtered.length === 1 ? '' : 's'}`;
         this.textRight(geo.right, geo.footerTop, d.message ?? count, d.message ? theme.ERROR : theme.COMMENT);
     }

@@ -25,6 +25,8 @@ export interface RecentProjects {
     list(): string[];
     /** Remember `dir` as the most recent project. */
     add(dir: string): void;
+    /** Forget `dir`, if it is remembered. */
+    remove(dir: string): void;
 }
 
 /** Recent projects kept in a JSON file between runs. */
@@ -42,6 +44,16 @@ export class FileRecentProjects implements RecentProjects {
     add(dir: string): void {
         const canonical = path.resolve(dir);
         this.dirs = [canonical, ...this.dirs.filter((d) => d !== canonical)].slice(0, MAX_RECENT);
+        this.save();
+    }
+
+    remove(dir: string): void {
+        const canonical = path.resolve(dir);
+        this.dirs = this.dirs.filter((d) => d !== canonical);
+        this.save();
+    }
+
+    private save(): void {
         try {
             fs.mkdirSync(path.dirname(this.file), { recursive: true });
             fs.writeFileSync(this.file, `${JSON.stringify(this.dirs, null, 2)}\n`);
@@ -63,6 +75,11 @@ export class MemoryRecentProjects implements RecentProjects {
     add(dir: string): void {
         const canonical = path.resolve(dir);
         this.dirs = [canonical, ...this.dirs.filter((d) => d !== canonical)].slice(0, MAX_RECENT);
+    }
+
+    remove(dir: string): void {
+        const canonical = path.resolve(dir);
+        this.dirs = this.dirs.filter((d) => d !== canonical);
     }
 }
 
