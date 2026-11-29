@@ -412,6 +412,10 @@ export class AgentPanel {
     open(): void {
         if (!this.available) return;
         if (this.sessions.length === 0) this.newSession();
+        // Re-opening the panel re-connects to the session in it: a session
+        // still active in the background shows its current state and updates.
+        const s = this.session;
+        if (s) this.reconnect(s);
         this.focus = 'Input';
     }
 
@@ -425,6 +429,17 @@ export class AgentPanel {
     }
 
     newSession(resume?: { id: string; title: string; backend?: string; modified?: number }): AgentSession {
+        // Opening a session that is already open re-connects to it (a session
+        // still active in the background keeps its process and updates) rather
+        // than opening a second, disconnected copy of the same conversation.
+        if (resume?.id !== undefined) {
+            const open = this.findOpen(resume);
+            if (open) {
+                this.current = this.sessions.indexOf(open);
+                this.reconnect(open);
+                return open;
+            }
+        }
         const presetName = resume === undefined ? this.opts.defaultPreset : undefined;
         const preset = presetName === undefined ? undefined : this.opts.presets[presetName];
         const backend = this.backendById(resume?.backend) ?? this.backendForModel(preset?.model) ?? this.opts.backends[0];
@@ -962,7 +977,7 @@ export class AgentPanel {
                 return NONE;
         }
         if (c !== undefined && /^[1-9]$/.test(c)) {
-            if (Number(c) <= this.sessions.length) this.current = Number(c) - 1;
+            if (Number(c) <= this.sessions.length) this.openSessionAt(Number(c) - 1);
             return NONE;
         }
         switch (c) {
@@ -1060,7 +1075,15 @@ export class AgentPanel {
 
     private cycle(delta: number): void {
         const n = this.sessions.length;
-        if (n > 0) this.current = (((this.current + delta) % n) + n) % n;
+        if (n > 0) this.openSessionAt((((this.current + delta) % n) + n) % n);
+    }
+
+    /** Switch to the session at `index`, re-connecting to it if it is still
+     * active in the background. */
+    private openSessionAt(index: number): void {
+        if (index < 0 || index >= this.sessions.length) return;
+        this.current = index;
+        this.reconnect(this.sessions[index]);
     }
 
     private scrollBy(rows: number): void {
@@ -1255,8 +1278,11 @@ export class AgentPanel {
             'Agent Sessions',
             (choice) => {
                 if (choice.t === 'New') this.newSession();
-                else if (choice.t === 'Open') this.current = choice.index;
-                else this.resume(choice.id, choice.title, choice.backend, choice.modified);
+                else if (choice.t === 'Open') {
+                    this.current = choice.index;
+                    const open = this.sessions[choice.index];
+                    if (open) this.reconnect(open);
+                } else this.resume(choice.id, choice.title, choice.backend, choice.modified);
                 this.focus = 'Input';
             },
             { items, message: 'No sessions' },
@@ -1297,9 +1323,25 @@ export class AgentPanel {
 
     /** Continue a saved session (or switch to it, if it is open). */
     resume(id: string, title: string, backend?: string, modified?: number): void {
-        const open = this.sessions.findIndex((s) => s.id === id && (backend === undefined || s.backend.id === backend));
-        if (open >= 0) this.current = open;
-        else this.newSession({ id, title, backend, modified });
+        const open = this.findOpen({ id, backend });
+        if (open) {
+            this.current = this.sessions.indexOf(open);
+            this.reconnect(open);
+        } else this.newSession({ id, title, backend, modified });
+    }
+
+    /** Re-connect to an already-open session that is still active: keep its
+     * process and conversation, and show its current state so updates stream
+     * in; nothing is restarted or re-read. */
+    private reconnect(s: AgentSession): void {
+        s.reconnect();
+        this.changed();
+    }
+
+    /** Find an already-open session for the same saved conversation on the
+     * same backend, which should be re-connected to rather than opened again. */
+    private findOpen(resume: { id: string; backend?: string }): AgentSession | undefined {
+        return this.sessions.find((s) => s.id === resume.id && (resume.backend === undefined || s.backend.id === resume.backend));
     }
 
     /** A model's name, in `backend` or (left out) any of them. */
@@ -1474,7 +1516,7 @@ export class AgentPanel {
         if (!s || !hit) return NONE;
         switch (hit.t) {
             case 'Session':
-                this.current = hit.index;
+                this.openSessionAt(hit.index);
                 break;
             case 'New':
                 this.newSession();

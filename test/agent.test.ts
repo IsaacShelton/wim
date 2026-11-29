@@ -804,6 +804,46 @@ test(':Agents shows the panel, and with a message sends it', async () => {
     assert.deepEqual(h.backend.last.sent, ['explain this']);
 });
 
+test('opening a session that is already running re-connects to it: updates show in the agents UI', async () => {
+    const h = harness();
+    const q = await chat(h, 'hello');
+    const session = h.app.agents.session!;
+    assert.equal(session.id, 'session-1');
+    const queriesBefore = h.backend.queries.length;
+
+    // A turn streams in while the session is in the background.
+    h.type('<Esc>n'); // a second session takes the view
+    assert.notEqual(h.app.agents.session, session);
+    q.emit(text('working in the background'));
+    await settle();
+    // Not visible on the other session...
+    assert.doesNotMatch(h.text(), /working in the background/);
+    // ...until the running session is opened again.
+    h.type('<Esc>1');
+    await settle();
+    assert.equal(h.app.agents.session, session, 'the same session, not a copy');
+    assert.match(h.text(), /working in the background/, 'what arrived while backgrounded shows');
+
+    // Re-opening it (as `s`, the session picker, would) re-connects, not restarts.
+    h.app.agents.resume('session-1', session.title, 'claude');
+    await settle();
+    assert.equal(h.app.agents.session, session);
+    assert.equal(h.backend.queries.length, queriesBefore, 'no second process for the same session');
+    assert.equal(q.closed, false, 'the running process is left alone');
+
+    // Opening it through `newSession` with its id also re-connects rather than
+    // making a disconnected duplicate.
+    const again = h.app.agents.newSession({ id: 'session-1', title: session.title, backend: 'claude' });
+    await settle();
+    assert.equal(again, session);
+    assert.equal(h.backend.queries.length, queriesBefore);
+
+    // And updates keep flowing in.
+    q.emit(text('still going'));
+    await settle();
+    assert.match(h.text(), /still going/);
+});
+
 test('when Claude Code stops, the next message starts it again on the same session', async () => {
     const h = harness();
     const q = await chat(h, 'one');

@@ -264,6 +264,19 @@ export class AgentSession {
         return this.starting !== undefined;
     }
 
+    /** Re-connect to this session after it was left in the background:
+     * the conversation and any process are kept as they are (nothing is
+     * re-read, restarted or reset, and anything streaming keeps streaming),
+     * but everything shown is refreshed and repainted, so updates since it
+     * was last looked at are visible. */
+    reconnect(): void {
+        this.changed();
+        if (!this.query) return;
+        void this.refreshContext();
+        void this.refreshUsage();
+        void this.refreshBalance();
+    }
+
     private changed(): void {
         this.version++;
         this.opts.onChange();
