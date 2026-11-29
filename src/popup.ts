@@ -5,6 +5,7 @@ import * as fs from 'node:fs';
 
 import { Pos } from './editor/buffer';
 import { KeyInput, charOf, isCharKey } from './editor/keys';
+import { isKeyword } from './editor/motion';
 import { fuzzyScore } from './fuzzy';
 import * as highlight from './highlight';
 import { baseName } from './paths';
@@ -238,11 +239,14 @@ export class Overlay {
         this.frame(b, p.title);
         const x = b.left + this.cw;
         let y = b.top + topPad;
-        // The prompt.
-        const prompt = p.inputOnly ? p.query : `> ${p.query}`;
+        // The prompt, with the caret where editing happens in the query.
+        const prefix = p.inputOnly ? '' : '> ';
+        const queryChars = Array.from(p.query);
+        const caret = Math.max(0, Math.min(p.caret, queryChars.length));
+        const prompt = prefix + queryChars.join('');
         this.runs(x, y, [[prompt, theme.FG]], cols);
-        const end = x + Math.min(width(prompt), cols) * this.cw;
-        this.rect({ left: end, top: y, right: end + 2, bottom: y + this.lh }, theme.CURSOR);
+        const caretX = x + Math.min(width(prefix + queryChars.slice(0, caret).join('')), cols) * this.cw;
+        this.rect({ left: caretX, top: y, right: caretX + 2, bottom: y + this.lh }, theme.CURSOR);
         if (p.inputOnly) return;
         const count = p.busy ? `${p.filtered.length} / ${p.total} …` : `${p.filtered.length} / ${p.total}`;
         this.text(b.right - (width(count) + 1) * this.cw, y, count, theme.COMMENT);
@@ -495,6 +499,9 @@ export interface PickerOptions<T> {
 /** A Telescope-style list to choose from, filtered by typing. */
 export class Picker<T> {
     query: string;
+    /** Caret offset in `query`, in code points from the start; arrow keys
+     * move it, edits happen where it is. */
+    caret = 0;
     filtered: PickerItem<T>[] = [];
     selected = 0;
     scroll = 0;
@@ -513,6 +520,7 @@ export class Picker<T> {
     ) {
         this.items = opts.items ?? [];
         this.query = opts.initialQuery ?? '';
+        this.caret = queryLength(this.query);
         this.message = opts.message;
         this.filter();
     }
@@ -603,11 +611,59 @@ export class Picker<T> {
         this.keepSelectionVisible();
     }
 
-    private setQuery(query: string): void {
-        if (query === this.query) return;
+    /** Replace the query, keeping (or setting) the caret; re-filters. */
+    private setQuery(query: string, caret?: number): void {
+        const next = caret === undefined ? Math.min(this.caret, queryLength(query)) : clampCaret(caret, query);
+        if (query === this.query && next === this.caret) return;
+        const changed = query !== this.query;
         this.query = query;
+        this.caret = next;
+        if (!changed) return;
         if (this.opts.onQuery) this.opts.onQuery(query);
         else this.filter();
+    }
+
+    /** Move the caret within the query, clamped to its ends. */
+    private moveCaret(to: number): void {
+        this.caret = clampCaret(to, this.query);
+    }
+
+    /** Insert typed text at the caret. */
+    private insert(text: string): void {
+        const chars = Array.from(this.query);
+        const at = clampCaret(this.caret, this.query);
+        const add = Array.from(text);
+        chars.splice(at, 0, ...add);
+        this.setQuery(chars.join(''), at + add.length);
+    }
+
+    /** Remove the character before the caret (Backspace). */
+    private backspace(): void {
+        const chars = Array.from(this.query);
+        const at = clampCaret(this.caret, this.query);
+        if (at === 0) return;
+        chars.splice(at - 1, 1);
+        this.setQuery(chars.join(''), at - 1);
+    }
+
+    /** Remove the character at the caret (Delete). */
+    private deleteForward(): void {
+        const chars = Array.from(this.query);
+        const at = clampCaret(this.caret, this.query);
+        if (at >= chars.length) return;
+        chars.splice(at, 1);
+        this.setQuery(chars.join(''), at);
+    }
+
+    /** Remove the word before the caret (Ctrl+W, Alt+Backspace). */
+    private deleteWordBack(): void {
+        const chars = Array.from(this.query);
+        const at = clampCaret(this.caret, this.query);
+        const trimmed = chars.slice(0, at).join('').replace(/\s+$/, '');
+        const kept = trimmed.replace(/[\p{L}\p{N}_]+$/u, '');
+        // No word before the caret: drop one character instead.
+        const head = kept.length === trimmed.length ? Array.from(trimmed).slice(0, -1).join('') : kept;
+        this.setQuery(head + chars.slice(at).join(''), Array.from(head).length);
     }
 
     /** The picker is closing. */
@@ -615,9 +671,9 @@ export class Picker<T> {
         this.opts.onClose?.();
     }
 
-    /** Type text into the prompt (Cmd+V). */
+    /** Type text into the prompt (Cmd+V), inserted at the caret. */
     paste(text: string): void {
-        this.setQuery(this.query + text.split('\n')[0]);
+        this.insert(text.split('\n')[0]);
     }
 
     /** Handle a key; returns false when the picker is done. */
@@ -638,21 +694,66 @@ export class Picker<T> {
             if (this.opts.onDelete?.(item?.value)) return true;
         }
         const ctrl = key.ctrl ? key.key : undefined;
+        // Caret movement in the query; Option+Left/Right jumps by words
+        // (as in the editor and macOS text fields).
+        if (key.key === 'Left' && !key.ctrl) {
+            this.moveCaret(key.alt ? wordLeft(Array.from(this.query), this.caret) : this.caret - 1);
+            return true;
+        }
+        if (key.key === 'Right' && !key.ctrl) {
+            this.moveCaret(key.alt ? wordRight(Array.from(this.query), this.caret) : this.caret + 1);
+            return true;
+        }
         if (key.key === 'Down' || key.key === 'Tab' || ctrl === 'n' || ctrl === 'j') this.move(1);
         else if (key.key === 'Up' || key.key === 'BackTab' || ctrl === 'p' || ctrl === 'k') this.move(-1);
         else if (key.key === 'PageDown' || ctrl === 'd') this.move(Math.max(Math.floor(this.visibleRows / 2), 1));
-        else if (ctrl === 'u' && this.inputOnly) this.setQuery('');
+        else if (ctrl === 'u' && this.inputOnly) this.setQuery('', 0);
         else if (key.key === 'PageUp' || ctrl === 'u') this.move(-Math.max(Math.floor(this.visibleRows / 2), 1));
-        else if (key.key === 'Backspace' && key.alt) this.setQuery(deleteWord(this.query));
-        else if (key.key === 'Backspace' || ctrl === 'h') this.setQuery(Array.from(this.query).slice(0, -1).join(''));
-        else if (ctrl === 'w') this.setQuery(deleteWord(this.query));
-        else if (!key.ctrl && !key.alt && isCharKey(key)) this.setQuery(this.query + key.key);
+        else if (key.key === 'Backspace' && key.alt) this.deleteWordBack();
+        else if (key.key === 'Backspace' || ctrl === 'h') this.backspace();
+        else if (key.key === 'Delete') this.deleteForward();
+        else if (ctrl === 'w') this.deleteWordBack();
+        else if (!key.ctrl && !key.alt && isCharKey(key)) this.insert(key.key);
         return true;
     }
 }
 
-function deleteWord(s: string): string {
-    const trimmed = s.replace(/\s+$/, '');
-    const kept = trimmed.replace(/[\p{L}\p{N}_]+$/u, '');
-    return kept.length === trimmed.length ? Array.from(trimmed).slice(0, -1).join('') : kept;
+/** A query's length in code points. */
+function queryLength(s: string): number {
+    return Array.from(s).length;
+}
+
+/** Keep a caret offset within `s`. */
+function clampCaret(at: number, s: string): number {
+    return Math.max(0, Math.min(at, queryLength(s)));
+}
+
+/** Option+Left in macOS text fields: back over non-word characters, then to
+ * the start of the word before them. */
+function wordLeft(chars: readonly string[], at: number): number {
+    let p = at;
+    const isWordBefore = (p: number): boolean => p > 0 && isKeyword(chars[p - 1]);
+    while (!isWordBefore(p)) {
+        if (p <= 0) return p;
+        p -= 1;
+    }
+    while (isWordBefore(p)) p -= 1;
+    return p;
+}
+
+/** Option+Right in macOS text fields: over non-word characters, then to the
+ * end of the following word. */
+function wordRight(chars: readonly string[], at: number): number {
+    let p = at;
+    const n = chars.length;
+    const isWord = (p: number): boolean => p < n && isKeyword(chars[p]);
+    while (!isWord(p)) {
+        if (p >= n) return p;
+        p += 1;
+    }
+    while (isWord(p)) {
+        if (p >= n) break;
+        p += 1;
+    }
+    return p;
 }

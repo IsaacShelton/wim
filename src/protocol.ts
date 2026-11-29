@@ -19,8 +19,10 @@ export type ClientMessage =
      * event). */
     | { t: 'context'; x: number; y: number }
     /** `mod` is Cmd held (Ctrl on Windows and Linux), as for following a
-     * link. */
-    | { t: 'mouse'; kind: 'down' | 'move' | 'up'; x: number; y: number; mod?: boolean }
+     * link. `button` is which mouse button went down (`middle` for a
+     * middle click; default `left`). A middle click may also arrive as
+     * kind `middle`. */
+    | { t: 'mouse'; kind: 'down' | 'move' | 'up' | 'middle'; x: number; y: number; mod?: boolean; button?: 'left' | 'middle' }
     /** A wheel event's deltas, with the DOM's `deltaMode`. `zoom` is set for
      * Ctrl or Cmd with the wheel, and for pinching on a trackpad. */
     | { t: 'wheel'; x: number; y: number; delta: number; dx: number; mode: number; zoom: boolean }

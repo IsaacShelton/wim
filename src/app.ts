@@ -12,12 +12,12 @@ import { AgentPanel, PanelAction } from './agent/panel';
 import { Config, configPath, defaultConfig } from './config';
 import { AudioInfo, AudioPlayer, SEEK_STEP, VOLUME_STEP, formatTime } from './audio';
 import { Clipboard, SystemClipboard } from './clipboard';
-import { bufferState, bufferStates, deleteAllBuffers, findBuffer, hasUnsavedChanges, reloadFromDisk, switchToBufferQuietly } from './editor/buffers';
+import { bufferState, bufferStates, deleteAllBuffers, deleteBuffer, findBuffer, hasUnsavedChanges, reloadFromDisk, switchToBufferQuietly } from './editor/buffers';
 import { Buffer, Pos, isWhitespace, pos, posCmp } from './editor/buffer';
 import { awaitingMotion } from './editor/command';
 import { contextLines, shownContext } from './editor/context';
 import { Editor, Selection } from './editor/editor';
-import { fail } from './editor/errors';
+import { EditorError, fail } from './editor/errors';
 import { KeyInput, ch, charOf, ctrl, isNamedKey, keyEq, keyIs, keyNew, keyToString, parseKeys, plain } from './editor/keys';
 import { isCmdLine, isInsert } from './editor/mode';
 import { Range } from './editor/range';
@@ -467,7 +467,7 @@ export class WimApp {
                 this.command(msg.name);
                 break;
             case 'mouse':
-                this.mouse(layout, msg.kind, msg.x, msg.y, msg.mod ?? false);
+                this.mouse(layout, msg.kind, msg.x, msg.y, msg.mod ?? false, msg.button ?? 'left');
                 break;
             case 'context':
                 if (!this.dashboardState) this.openMenu(layout, msg.x, msg.y);
@@ -1736,6 +1736,27 @@ export class WimApp {
         this.selectTerminal(this.terminalIndex + delta);
     }
 
+    /** Close buffer `id` (a middle click on its tab); with unsaved changes
+     * asks first, as `:bd` does. */
+    private closeTab(id: number): void {
+        const info = this.editor.bufferList().find((b) => b.id === id);
+        if (!info) return;
+        if (info.modified) {
+            this.editor.ask(`Discard changes to "${info.name}"?`, () => this.discardTab(id));
+            return;
+        }
+        this.discardTab(id);
+    }
+
+    private discardTab(id: number): void {
+        try {
+            deleteBuffer(this.editor, id, true);
+        } catch (e) {
+            if (!(e instanceof EditorError)) throw e;
+            this.editor.setError(e.message);
+        }
+    }
+
     /** Close the terminal's tab (the last one just hides the terminal). */
     private closeTerminal(index = this.terminalIndex): void {
         if (index < 0 || index >= this.terminals.length) return;
@@ -2004,7 +2025,15 @@ export class WimApp {
         }
     }
 
-    private mouse(layout: Layout, kind: 'down' | 'move' | 'up', x: number, y: number, mod = false): void {
+    private mouse(layout: Layout, kind: 'down' | 'move' | 'up' | 'middle', x: number, y: number, mod = false, button: 'left' | 'middle' = 'left'): void {
+        // A middle click on an editor tab closes that buffer.
+        if (kind === 'middle' || (kind === 'down' && button === 'middle')) {
+            if (layout.tabline && contains(layout.tabline, x, y)) {
+                const hit = this.tabHits.find(([r]) => contains(r, x, y));
+                if (hit) this.closeTab(hit[1]);
+            }
+            return;
+        }
         if (this.dashboardState && this.dashboardMouse(kind, x, y)) return;
         if (this.menu && this.menuMouse(kind, x, y)) return;
         if (kind === 'down') {

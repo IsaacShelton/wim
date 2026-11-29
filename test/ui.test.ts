@@ -2402,3 +2402,69 @@ test('with wrapping, smooth scrolling and the gliding caret still glide by rows'
         fs.rmSync(dir, { recursive: true });
     }
 });
+
+test('a middle click on an editor tab closes it', () => {
+    const dir = tempDir('mid-tab');
+    const cwd = process.cwd();
+    const a = path.join(dir, 'a.txt');
+    const b = path.join(dir, 'b.txt');
+    fs.writeFileSync(a, 'alpha\n');
+    fs.writeFileSync(b, 'beta\n');
+    process.chdir(dir);
+    try {
+        const h = harness(a);
+        h.type(`:e ${b}<CR>`);
+        const ed = h.app.editor;
+        assert.equal(ed.buffers.length, 2);
+        // Find the first tab's rect; width is (name + 4) cells on a 10px grid.
+        const last = h.frames[h.frames.length - 1];
+        const tabW = ('a.txt'.length + 4) * 10;
+        // The first tab's name is drawn at its left edge + one cell.
+        const nameCmd = last.find((c): c is Extract<DrawCmd, ['text', ...unknown[]]> => c[0] === 'text' && c[3] === 'a.txt' && c[2] === 0);
+        assert.ok(nameCmd, 'the first tab is drawn');
+        const cx = nameCmd[1] - 10 + tabW / 2;
+        // Middle click on the first (inactive) tab closes buffer 1.
+        h.send({ t: 'mouse', kind: 'down', x: cx, y: 10, button: 'middle' });
+        assert.equal(ed.buffers.length, 1);
+        assert.equal(ed.filePath, b);
+        // A left click on the remaining tab doesn't close it.
+        h.send({ t: 'mouse', kind: 'down', x: cx, y: 10 });
+        assert.equal(ed.buffers.length, 1);
+    } finally {
+        process.chdir(cwd);
+        fs.rmSync(dir, { recursive: true });
+    }
+});
+
+test('a middle click on a modified tab asks before discarding', () => {
+    const dir = tempDir('mid-tab-mod');
+    const cwd = process.cwd();
+    const a = path.join(dir, 'a.txt');
+    const b = path.join(dir, 'b.txt');
+    fs.writeFileSync(a, 'alpha\n');
+    fs.writeFileSync(b, 'beta\n');
+    process.chdir(dir);
+    try {
+        const h = harness(a);
+        h.type(`:e ${b}<CR>`);
+        const ed = h.app.editor;
+        // Modify buffer 1 without saving, then switch back.
+        ed.switchToBuffer(1);
+        h.type('ix<Esc>');
+        ed.switchToBuffer(2);
+        assert.equal(ed.buffers.length, 2);
+        assert.ok(ed.bufferList().find((x) => x.id === 1)?.modified, 'buffer 1 is modified');
+        const tabW = ('a.txt'.length + 4) * 10;
+        h.send({ t: 'mouse', kind: 'down', x: tabW / 2, y: 10, button: 'middle' });
+        // Asked first; nothing closed yet.
+        assert.equal(ed.buffers.length, 2);
+        assert.match(ed.message?.text ?? '', /Discard changes/);
+        // Answer yes.
+        h.type('y');
+        assert.equal(ed.buffers.length, 1);
+        assert.equal(ed.filePath, b);
+    } finally {
+        process.chdir(cwd);
+        fs.rmSync(dir, { recursive: true });
+    }
+});

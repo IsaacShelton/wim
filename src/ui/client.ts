@@ -729,9 +729,16 @@ if (ime) {
 // ----- Mouse ---------------------------------------------------------------------------------
 
 canvas.addEventListener('mousedown', (e) => {
+    // A middle click is forwarded on its own (closes a tab, for example);
+    // it doesn't start a drag or take the input method's focus.
+    if (e.button === 1) {
+        send({ t: 'mouse', kind: 'down', x: e.clientX, y: e.clientY, button: 'middle' });
+        e.preventDefault();
+        return;
+    }
     if (e.button !== 0) return;
     pressed = true;
-    send({ t: 'mouse', kind: 'down', x: e.clientX, y: e.clientY, mod: isMac ? e.metaKey : e.ctrlKey });
+    send({ t: 'mouse', kind: 'down', x: e.clientX, y: e.clientY, mod: isMac ? e.metaKey : e.ctrlKey, button: 'left' });
     e.preventDefault();
     // Text entry takes the focus back for the input method; otherwise leave
     // it off so the key goes to the editor.
@@ -744,6 +751,7 @@ window.addEventListener('mousemove', (e) => {
 });
 
 window.addEventListener('mouseup', (e) => {
+    if (e.button === 1) return; // middle clicks don't drag
     if (!pressed) return;
     pressed = false;
     send({ t: 'mouse', kind: 'up', x: e.clientX, y: e.clientY });
