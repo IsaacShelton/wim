@@ -351,6 +351,9 @@ export class AgentPanel {
     private cacheTimer: NodeJS.Timeout | undefined;
     /** The models the backends offer, once asked. */
     private models: ModelChoice[] | undefined;
+    /** A backend answered with no models at all, which can happen while its
+     * service is still booting. The list is partial, so ask again later. */
+    private modelsIncomplete = false;
     /** The lists that have answered so far, while the others are still being
      * asked. A model can be found here before every agent has answered. */
     private partialModels: ModelChoice[] = [];
@@ -540,6 +543,7 @@ export class AgentPanel {
             if (done) {
                 // New credentials make the model list and balance stale.
                 this.models = undefined;
+                this.modelsIncomplete = false;
                 this.modelErrors.clear();
                 this.loadingModels = undefined;
                 s.notice(`Signed in to ${backend.label}`);
@@ -1339,15 +1343,17 @@ export class AgentPanel {
         return matches.find((m) => m.backend === preferred) ?? matches[0];
     }
 
-    /** Every enabled backend's models, asked only once. */
+    /** Every enabled backend's models, asked only once. A partial answer (an
+     * agent that answered with none, often while its service was booting) is
+     * not kept: the next ask may find the models. */
     private knownModels(): Promise<ModelChoice[]> {
-        if (this.models) return Promise.resolve(this.models);
+        if (this.models && this.models.length > 0 && !this.modelsIncomplete) return Promise.resolve(this.models);
         this.loadingModels ??= this.loadModels().finally(() => {
             this.loadingModels = undefined;
         });
         return this.loadingModels.then((models) => {
-            this.models ??= models;
-            return this.models;
+            if (models.length > 0 && !this.modelsIncomplete) this.models = models;
+            return models;
         });
     }
 
@@ -1356,6 +1362,7 @@ export class AgentPanel {
         const dir = this.opts.cwd();
         const errors: string[] = [];
         const failed = new Map<string, string>();
+        this.modelsIncomplete = false;
         this.askingModels.clear();
         this.partialModels = [];
         for (const backend of this.opts.backends) this.askingModels.add(backend.id);
@@ -1370,6 +1377,7 @@ export class AgentPanel {
                         displayName: m.displayName,
                         description: m.description,
                     }));
+                    if (choices.length === 0) this.modelsIncomplete = true;
                     this.partialModels.push(...choices);
                     return choices;
                 } catch (e) {
@@ -1413,7 +1421,7 @@ export class AgentPanel {
                 'No models',
             );
         };
-        if (this.models) {
+        if (this.models && this.models.length > 0 && !this.modelsIncomplete) {
             fill(this.models);
         } else {
             picker.busy = true;

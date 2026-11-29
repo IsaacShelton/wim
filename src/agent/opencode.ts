@@ -142,6 +142,24 @@ function promptContent(content: any): { text: string; files: { data: string; mim
     return { text: text.join('\n'), files };
 }
 
+/** How often, and how far apart, to ask again when OpenCode answers with no
+ * models. A location that hasn't been used in a while has its services
+ * unloaded; the first request boots them, but can finish before the provider
+ * and model lists have loaded, and so comes back empty. */
+const MODEL_ATTEMPTS = 20;
+const MODEL_RETRY_DELAY = 50;
+
+/** OpenCode's model list for `dir`, waiting out that first empty answer. */
+async function listModelData(host: any, dir: string, types?: string[]): Promise<any[]> {
+    const params = types ? { location: { directory: dir }, types } : { location: { directory: dir } };
+    for (let i = 0; i < MODEL_ATTEMPTS; i++) {
+        const data = (await host.model.list(params))?.data ?? [];
+        if (data.length > 0) return data;
+        if (i < MODEL_ATTEMPTS - 1) await delay(MODEL_RETRY_DELAY);
+    }
+    return [];
+}
+
 /** OpenCode, through the OpenCode SDK. */
 export class OpenCodeBackend implements AgentBackend {
     readonly id = 'opencode';
@@ -149,28 +167,34 @@ export class OpenCodeBackend implements AgentBackend {
     private hostPromise: Promise<Client> | undefined;
     private readonly modelsByDir = new Map<string, ModelInfo[]>();
     private balanceCache: { at: number; balance: AccountBalance } | undefined;
+    private readonly connect: () => Promise<Client>;
+
+    constructor(connect?: () => Promise<Client>) {
+        this.connect = connect ?? (() => this.startService());
+    }
+
+    private async startService(): Promise<Client> {
+        const { client, service } = await load();
+        // The client talks to a local OpenCode service, starting one when
+        // none is running. It is shared with the opencode CLI.
+        const endpoint = await service.Service.ensure();
+        return client.OpenCode.make({ baseUrl: endpoint.url, headers: service.Service.headers(endpoint) });
+    }
 
     private host(): Promise<Client> {
-        this.hostPromise ??= load()
-            .then(async ({ client, service }) => {
-                // The client talks to a local OpenCode service, starting one
-                // when none is running. It is shared with the opencode CLI.
-                const endpoint = await service.Service.ensure();
-                return client.OpenCode.make({ baseUrl: endpoint.url, headers: service.Service.headers(endpoint) });
-            })
-            .catch((e: Error) => {
-                this.hostPromise = undefined;
-                throw new Error(`OpenCode isn't available: ${e.message} (install @opencode/client and the opencode CLI, or turn opencode.enabled off)`);
-            });
+        this.hostPromise ??= this.connect().catch((e: Error) => {
+            this.hostPromise = undefined;
+            throw new Error(`OpenCode isn't available: ${e.message} (install @opencode/client and the opencode CLI, or turn opencode.enabled off)`);
+        });
         return this.hostPromise;
     }
 
     async models(dir: string): Promise<ModelInfo[]> {
         const cached = this.modelsByDir.get(dir);
-        if (cached) return cached;
+        if (cached && cached.length > 0) return cached;
         const host = await this.host();
-        const result = await host.model.list({ location: { directory: dir }, types: ['chat'] });
-        const models: ModelInfo[] = (result?.data ?? [])
+        const data = await listModelData(host, dir, ['chat']);
+        const models: ModelInfo[] = data
             .filter((m: any) => m.enabled !== false)
             .map((m: any) => ({
                 value: modelValue(m),
@@ -178,7 +202,9 @@ export class OpenCodeBackend implements AgentBackend {
                 displayName: m.name ?? m.modelID,
                 description: `${m.providerID ?? 'unknown provider'} · ${m.modelID ?? ''}${m.status && m.status !== 'active' ? ` · ${m.status}` : ''}`,
             }));
-        this.modelsByDir.set(dir, models);
+        // Don't remember an empty list: the next ask can try again once the
+        // service has finished booting.
+        if (models.length > 0) this.modelsByDir.set(dir, models);
         return models;
     }
 
@@ -696,8 +722,8 @@ class OpenCodeQuery implements AgentQuery {
     private async modelRef(value: string): Promise<ModelRef | undefined> {
         const parsed = parseModel(value);
         if (parsed) return parsed;
-        const result = await this.host.model.list({ location: { directory: this.opts.cwd } });
-        const match = (result?.data ?? []).find((m: any) => m.modelID === value || m.name === value || `${m.providerID}/${m.modelID}`.endsWith(`/${value}`));
+        const data = await listModelData(this.host, this.opts.cwd);
+        const match = data.find((m: any) => m.modelID === value || m.name === value || `${m.providerID}/${m.modelID}`.endsWith(`/${value}`));
         return match ? { providerID: match.providerID, id: match.modelID } : undefined;
     }
 
@@ -711,8 +737,8 @@ class OpenCodeQuery implements AgentQuery {
     }
 
     async supportedModels(): Promise<ModelInfo[]> {
-        const result = await this.host.model.list({ location: { directory: this.opts.cwd }, types: ['chat'] });
-        return (result?.data ?? []).map((m: any) => ({
+        const data = await listModelData(this.host, this.opts.cwd, ['chat']);
+        return data.map((m: any) => ({
             value: modelValue(m),
             resolvedModel: m.modelID,
             displayName: m.name ?? m.modelID,
@@ -728,8 +754,8 @@ class OpenCodeQuery implements AgentQuery {
         const recent = await this.host.message.list({ sessionID: this.sessionID, type: 'assistant', limit: 20, order: 'desc' });
         const { tokens, model: used } = contextFromMessages(recent?.data ?? []);
         const ref = used ?? session?.model;
-        const models = await this.host.model.list({ location: { directory: this.opts.cwd } });
-        const model = (models?.data ?? []).find((m: any) => ref && m.providerID === ref.providerID && (m.modelID === ref.id || m.id === ref.id));
+        const models = await listModelData(this.host, this.opts.cwd);
+        const model = models.find((m: any) => ref && m.providerID === ref.providerID && (m.modelID === ref.id || m.id === ref.id));
         const maxTokens = model?.limit?.context ?? 200000;
         return {
             categories: [

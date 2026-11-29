@@ -26,7 +26,7 @@ import {
     UsageInfo,
 } from '../src/agent/backend';
 import { TextInput } from '../src/agent/input';
-import { contextFromMessages } from '../src/agent/opencode';
+import { contextFromMessages, OpenCodeBackend } from '../src/agent/opencode';
 import { WimApp } from '../src/app';
 import { MemoryClipboard } from '../src/clipboard';
 import { Config, defaultConfig } from '../src/config';
@@ -1083,6 +1083,55 @@ test('the model picker offers Claude Code and OpenCode, and picking one chooses 
     h.type('ihello again<CR>');
     await settle();
     assert.deepEqual(h.backend.last.sent, ['hello again']);
+});
+
+test('OpenCode models are retried while its idle service boots, and an empty list is not kept', async () => {
+    let calls = 0;
+    let ready = false;
+    const host = {
+        model: {
+            list: async () => {
+                calls++;
+                if (calls === 3) ready = true;
+                return { data: ready ? [{ providerID: 'opencode', modelID: 'model-a', name: 'Model A', enabled: true }] : [] };
+            },
+        },
+    };
+    const backend = new OpenCodeBackend(async () => host as any);
+    const models = await backend.models('/a/project');
+    assert.equal(models.length, 1, 'the empty answers were retried until the models loaded');
+    assert.equal(models[0].value, 'opencode/model-a');
+    assert.ok(calls >= 3);
+    assert.deepEqual(await backend.models('/a/project'), models, 'the models are then cached');
+    assert.equal(calls, 3, 'and it does not ask again');
+
+    // A service that stays cold must not leave an empty list behind: the
+    // next ask is the one that may find its models.
+    let available = false;
+    const cold = new OpenCodeBackend(async () => ({
+        model: { list: async () => ({ data: available ? [{ providerID: 'opencode', modelID: 'model-b', name: 'Model B' }] : [] }) },
+    }) as any);
+    assert.deepEqual(await cold.models('/other/project'), []);
+    available = true;
+    assert.equal((await cold.models('/other/project')).length, 1, 'a later ask finds the models');
+});
+
+test('a model picker that was first told there were no models asks again', async () => {
+    const opencode = new FakeOpenCodeBackend();
+    const models = opencode.models.bind(opencode);
+    let asks = 0;
+    // The first picker gets the empty answer an idle OpenCode service gives
+    // before its models load; the next one finds them.
+    opencode.models = () => (++asks === 1 ? Promise.resolve([]) : models());
+    const h = harness(undefined, [opencode]);
+    h.send({ t: 'command', name: 'agents' });
+    h.type('<Esc>m');
+    await settle();
+    assert.doesNotMatch(h.text(), /Opus 5\.5 \(OpenCode\)/, 'only the agent that answered shows its models');
+    h.type('<Esc>m');
+    await settle();
+    assert.match(h.text(), /Opus 5\.5 \(OpenCode\)/, 'the picker asks again and shows them');
+    assert.equal(asks, 2, 'OpenCode was asked again, not left cached as empty');
 });
 
 test('an OpenCode session shows the account balance left, on the header and with u', async () => {
