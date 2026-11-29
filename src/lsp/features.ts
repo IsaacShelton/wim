@@ -4,7 +4,7 @@
 
 import * as fs from 'node:fs';
 
-import { Pos, posCmp, pos } from '../editor/buffer';
+import { Buffer, Pos, posCmp, pos } from '../editor/buffer';
 import { bufferState, findBuffer } from '../editor/buffers';
 import type { Editor } from '../editor/editor';
 import { isVisual } from '../editor/mode';
@@ -20,6 +20,7 @@ import { Encoding, fromCharacter, fromPosition, fromRange, pathFromUri, toPositi
 import {
     CodeAction,
     Command,
+    Diagnostic,
     DocumentHighlight,
     DocumentSymbol,
     Hover,
@@ -111,6 +112,12 @@ export class LspFeatures {
             case 'CodeAction':
                 this.codeAction();
                 break;
+            case 'ImportSymbol':
+                void this.importSymbol();
+                break;
+            case 'ImportAllMissing':
+                void this.importAllMissing();
+                break;
             case 'DocumentSymbols':
                 this.documentSymbols();
                 break;
@@ -155,6 +162,13 @@ export class LspFeatures {
 
     private position(h: Here): object {
         return { textDocument: { uri: h.uri }, position: toPosition(this.ed.buffer, h.cursor, h.client.encoding) };
+    }
+
+    /** Report `what` failed with `e`, unless stale. */
+    private reportError(what: string, e: unknown): void {
+        if (isStale(e)) return;
+        this.ed.setError(`${what} failed: ${(e as Error).message}`);
+        this.host.refresh();
     }
 
     /** Whether the editor is still where `h` was made. */
@@ -327,33 +341,145 @@ export class LspFeatures {
             .catch(this.failed(h.client, 'code actions'));
     }
 
-    private runCodeAction(client: LanguageClient, action: Command | CodeAction): void {
-        if (typeof action.command === 'string') {
-            this.executeCommand(client, action as Command);
-            return;
-        }
-        const ca = action as CodeAction;
-        const resolvable = typeof client.capabilities.codeActionProvider === 'object' && client.capabilities.codeActionProvider.resolveProvider;
-        const apply = (a: CodeAction): void => {
-            if (a.edit) this.lsp.applyWorkspaceEdit(client, a.edit);
-            if (a.command) this.executeCommand(client, a.command);
+    /** `,h`: run the code action for importing the symbol under the cursor,
+     * if one is offered at this position. */
+    private async importSymbol(): Promise<void> {
+        let client: LanguageClient | undefined;
+        try {
+            const h = this.here('codeActionProvider');
+            if (!h) return;
+            client = h.client;
+            const enc = h.client.encoding;
+            const p = toPosition(this.ed.buffer, h.cursor, enc);
+            const range: Range = { start: p, end: p };
+            const diagnostics = this.lsp.rawDiagnostics(h.file).filter((d) => overlaps(d.range, range));
+            const actions = await this.requestCodeActions(h, range, diagnostics);
+            const imports = actions.filter(isImportAction);
+            const word = wordAt(this.ed.buffer, h.cursor);
+            const named = word !== '' ? new RegExp(`\\b${escapeRegExp(word)}\\b`, 'u') : undefined;
+            const action = (named ? imports.find((a) => named.test(a.title)) : undefined) ?? imports[0];
+            if (!action) this.ed.setMessage('No import code action');
+            else await this.runCodeAction(h.client, action);
             this.host.refresh();
-        };
-        if (!ca.edit && resolvable) {
-            client.request<CodeAction>('codeAction/resolve', ca).then(apply).catch(this.failed(client, 'code action'));
-        } else {
-            apply(ca);
+        } catch (e) {
+            if (client) this.failed(client, 'code actions')(e);
+            else this.reportError('code actions', e);
         }
     }
 
-    private executeCommand(client: LanguageClient, command: Command): void {
+    /** `,m`: run the "Import" code action for every symbol in the file that
+     * has one. Actions are de-duplicated, and re-fetched from scratch after
+     * each one runs, since running one can invalidate the others. */
+    private async importAllMissing(): Promise<void> {
+        const executed = new Set<string>();
+        let client: LanguageClient | undefined;
+        try {
+            const h = this.here('codeActionProvider');
+            if (!h) return;
+            client = h.client;
+            for (let i = 0; i < MAX_IMPORTS; i++) {
+                const fresh = this.here('codeActionProvider');
+                if (!fresh) return;
+                // Re-fetch every time: applying one action can change which
+                // actions (and which edits) the server offers next.
+                const imports = await this.fetchImportActions(fresh);
+                // De-duplicated: run one not-yet-run import, then re-fetch.
+                const next = imports.find((a) => !executed.has(actionKey(a)));
+                if (!next) break;
+                executed.add(actionKey(next));
+                await this.runCodeAction(fresh.client, next);
+            }
+            if (executed.size === 0) this.ed.setMessage('No import code actions');
+            this.host.refresh();
+        } catch (e) {
+            if (client) this.failed(client, 'code actions')(e);
+            else this.reportError('code actions', e);
+        }
+    }
+
+    /** Every "Import" code action in the file. The whole file is asked, and
+     * also each diagnostic's range (some servers, rust-analyzer among them,
+     * only offer quick fixes for the range a diagnostic covers); duplicates
+     * are removed. */
+    private async fetchImportActions(h: Here): Promise<(Command | CodeAction)[]> {
+        const enc = h.client.encoding;
+        const diagnostics = this.lsp.rawDiagnostics(h.file);
+        const ranges: Range[] = [wholeFileRange(this.ed.buffer, enc)];
+        const seenRanges = new Set<string>(ranges.map(rangeKey));
+        for (const d of diagnostics) {
+            const key = rangeKey(d.range);
+            if (seenRanges.has(key)) continue;
+            seenRanges.add(key);
+            ranges.push(d.range);
+        }
+        const out: (Command | CodeAction)[] = [];
+        const seen = new Set<string>();
+        for (const range of ranges) {
+            const inRange = diagnostics.filter((d) => overlaps(d.range, range));
+            const actions = await this.requestCodeActions(h, range, inRange);
+            for (const a of actions) {
+                if (!isImportAction(a)) continue;
+                const key = actionKey(a);
+                if (seen.has(key)) continue;
+                seen.add(key);
+                out.push(a);
+            }
+        }
+        return out;
+    }
+
+    /** `textDocument/codeAction` for `range`, dropping disabled actions. */
+    private async requestCodeActions(h: Here, range: Range, diagnostics: readonly Diagnostic[]): Promise<(Command | CodeAction)[]> {
+        const result = await h.client.request<(Command | CodeAction)[] | null>('textDocument/codeAction', {
+            textDocument: { uri: h.uri },
+            range,
+            context: { diagnostics: [...diagnostics], triggerKind: 1 },
+        });
+        return (result ?? []).filter((a) => !('disabled' in a && a.disabled));
+    }
+
+    /** Run one code action: apply its edit, then run its command, resolving
+     * it first when the server says it must (`resolveProvider`). Never
+     * rejects; problems are reported as errors. Resolves once the edit and
+     * any command have been applied, so callers can re-fetch afterwards. */
+    private async runCodeAction(client: LanguageClient, action: Command | CodeAction): Promise<void> {
+        try {
+            if (typeof action.command === 'string') {
+                await this.executeCommand(client, action as Command);
+                return;
+            }
+            const ca = action as CodeAction;
+            const resolvable = typeof client.capabilities.codeActionProvider === 'object' && client.capabilities.codeActionProvider.resolveProvider;
+            const apply = async (a: CodeAction): Promise<void> => {
+                if (a.edit) this.lsp.applyWorkspaceEdit(client, a.edit);
+                if (a.command) await this.executeCommand(client, a.command);
+                this.host.refresh();
+            };
+            if (!ca.edit && resolvable) {
+                try {
+                    const resolved = await client.request<CodeAction>('codeAction/resolve', ca);
+                    await apply(resolved ?? ca);
+                } catch (e) {
+                    this.failed(client, 'code action')(e);
+                }
+            } else {
+                await apply(ca);
+            }
+        } catch (e) {
+            this.failed(client, 'code action')(e);
+        }
+    }
+
+    private executeCommand(client: LanguageClient, command: Command): Promise<void> {
         // Commands meant for an editor's own UI (`editor.action.*`,
         // `rust-analyzer.*` client commands) can't be run by the server.
         const known = client.capabilities.executeCommandProvider?.commands ?? [];
-        if (!known.includes(command.command)) return;
-        client
+        if (!known.includes(command.command)) return Promise.resolve();
+        return client
             .request('workspace/executeCommand', { command: command.command, arguments: command.arguments })
-            .then(() => this.host.refresh())
+            .then(() => {
+                this.host.refresh();
+            })
             .catch(this.failed(client, command.title || command.command));
     }
 
@@ -571,6 +697,48 @@ function overlaps(a: Range, b: Range): boolean {
     const before = (p: { line: number; character: number }, q: { line: number; character: number }): boolean =>
         p.line < q.line || (p.line === q.line && p.character < q.character);
     return !before(a.end, b.start) && !before(b.end, a.start);
+}
+
+/** A safety bound on `,m`'s re-fetching loop. */
+const MAX_IMPORTS = 1000;
+
+/** Whether a code action is an import: its title starts with the word
+ * "Import". */
+export function isImportAction(action: Command | CodeAction): boolean {
+    return typeof action.title === 'string' && /^Import\b/.test(action.title);
+}
+
+/** An action's identity for de-duplication: title and kind. Code actions may
+ * be invalidated after one is executed, so re-fetched actions with the same
+ * identity are the same action. */
+function actionKey(action: Command | CodeAction): string {
+    return JSON.stringify([action.title, 'kind' in action ? action.kind : undefined]);
+}
+
+/** The word under `p`, if any (letters, digits, `_`, `$`). */
+function wordAt(buf: Buffer, p: Pos): string {
+    const line = buf.line(p.line);
+    const isWord = (c: string | undefined): boolean => c !== undefined && /^[\p{L}\p{N}_$]$/u.test(c);
+    let start = p.col;
+    let end = p.col;
+    while (start > 0 && isWord(line[start - 1])) start--;
+    while (isWord(line[end])) end++;
+    return line.slice(start, end).join('');
+}
+
+/** `s` with regular-expression metacharacters escaped. */
+function escapeRegExp(s: string): string {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** A range's identity for de-duplication. */
+function rangeKey(r: Range): string {
+    return JSON.stringify([r.start.line, r.start.character, r.end.line, r.end.character]);
+}
+
+/** The whole file, for a code action request covering it. */
+function wholeFileRange(buf: Buffer, enc: Encoding): Range {
+    return { start: { line: 0, character: 0 }, end: toPosition(buf, buf.endPos(), enc) };
 }
 
 /** Lines of files for showing locations, from open buffers or the disk. */

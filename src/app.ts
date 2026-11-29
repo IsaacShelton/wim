@@ -853,6 +853,9 @@ export class WimApp {
             case 'ToggleMarkdownView':
                 this.toggleMarkdown();
                 break;
+            case 'ImportAllMissing':
+                this.importAllMissing();
+                break;
             case 'ToggleWrap':
                 this.toggleWrap();
                 break;
@@ -1275,6 +1278,19 @@ export class WimApp {
         const hit = row.links?.find((l) => l.from <= col && col < l.to);
         const link = hit && parseHref(hit.href);
         if (link) this.followLink(link, true);
+    }
+
+    /** `,m`: on a Markdown buffer switch between editing it and reading it
+     * rendered (as before); otherwise run the "Import" code action for every
+     * missing symbol in the file that has one. `:MarkdownPreview` on a
+     * Markdown buffer does the toggle directly. */
+    private importAllMissing(): void {
+        const ed = this.editor;
+        if (this.markdownView() || isMarkdown(ed.filePath) || !this.lsp.handles(ed.filePath)) {
+            this.toggleMarkdown();
+            return;
+        }
+        this.features.run({ t: 'ImportAllMissing' });
     }
 
     /** `,m` and `:MarkdownPreview`: switch a Markdown buffer between editing

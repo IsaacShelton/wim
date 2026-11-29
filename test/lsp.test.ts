@@ -543,3 +543,210 @@ test('a missing server is reported once', async () => {
     app.dispose();
     fs.rmSync(dir, { recursive: true, force: true });
 });
+
+// ----- `,h` and `,m`: import code actions -----------------------------------------------
+
+/** A language server for `.rs` files advertising code actions. Every known
+ * symbol (`foo`, `bar`, `baz`) used in the file but not `use`d yet gets an
+ * "Import `name`" action inserting `use name;` at the top; the action is
+ * offered twice (de-duplication), plus a non-import action and a
+ * "Importantly..." title that must not match. */
+const IMPORT_SERVER = String.raw`
+let input = Buffer.alloc(0);
+const docs = new Map();
+const KNOWN = ['foo', 'bar', 'baz'];
+function send(msg) {
+    const body = Buffer.from(JSON.stringify({ jsonrpc: '2.0', ...msg }));
+    process.stdout.write('Content-Length: ' + body.length + '\r\n\r\n');
+    process.stdout.write(body);
+}
+function handle(msg) {
+    const p = msg.params;
+    switch (msg.method) {
+        case 'initialize':
+            return { capabilities: { textDocumentSync: { openClose: true, change: 1 }, codeActionProvider: true } };
+        case 'textDocument/didOpen': docs.set(p.textDocument.uri, p.textDocument.text); return;
+        case 'textDocument/didChange': docs.set(p.textDocument.uri, p.contentChanges[0].text); return;
+        case 'textDocument/codeAction': {
+            const uri = p.textDocument.uri;
+            const text = docs.get(uri) || '';
+            const body = text.split('\n').filter((l) => !/^use \w+;/.test(l)).join('\n');
+            const actions = [];
+            for (const name of KNOWN) {
+                const used = new RegExp('\\b' + name + '\\b').test(body);
+                const imported = new RegExp('^use ' + name + ';', 'm').test(text);
+                if (used && !imported) {
+                    const action = { title: 'Import \`' + name + '\`', kind: 'quickfix',
+                        edit: { changes: { [uri]: [{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, newText: 'use ' + name + ';\n' }] } } };
+                    actions.push(action, JSON.parse(JSON.stringify(action))); // duplicate
+                }
+            }
+            actions.push({ title: 'Extract function', kind: 'refactor' });
+            actions.push({ title: 'Importantly not an import', kind: 'quickfix' });
+            return actions;
+        }
+        case 'shutdown': return null;
+        case 'exit': process.exit(0);
+    }
+    return null;
+}
+process.stdin.on('data', (chunk) => {
+    input = Buffer.concat([input, chunk]);
+    for (;;) {
+        const end = input.indexOf('\r\n\r\n');
+        if (end < 0) return;
+        const length = Number(/Content-Length: (\d+)/.exec(input.subarray(0, end).toString())[1]);
+        if (input.length < end + 4 + length) return;
+        const msg = JSON.parse(input.subarray(end + 4, end + 4 + length).toString());
+        input = input.subarray(end + 4 + length);
+        const result = handle(msg);
+        if (msg.id !== undefined && msg.method) send({ id: msg.id, result: result === undefined ? null : result });
+    }
+});
+`;
+
+function importHarness(content: string): LspHarness {
+    const dir = tempDir('lsp-import');
+    const script = path.join(dir, 'server.js');
+    fs.writeFileSync(script, IMPORT_SERVER);
+    const file = path.join(dir, 'main.rs');
+    fs.writeFileSync(file, content);
+    const spec: ServerSpec = {
+        name: 'fake-ls',
+        languageId: (f) => (f.endsWith('.rs') ? 'rust' : undefined),
+        commands: () => [{ command: process.execPath, args: [script] }],
+        root: (f) => path.dirname(f),
+    };
+    let frame: DrawCmd[] = [];
+    const cwd = process.cwd();
+    const app = new WimApp({
+        path: file,
+        dashboard: false,
+        icons: false,
+        clipboard: new MemoryClipboard(),
+        servers: [spec],
+        onFrame: (_t, _d, cmds) => {
+            frame = cmds;
+        },
+        onQuit: () => {},
+    });
+    app.handleMessage({ t: 'resize', width: 1000, height: 600, charW: 10, lineH: 20 });
+    const text = (): string =>
+        frame
+            .filter((c): c is Extract<DrawCmd, ['text', ...unknown[]]> => c[0] === 'text')
+            .map((c) => c[3])
+            .join('\n');
+    return {
+        app,
+        file,
+        type: (keys) => {
+            for (const k of parseKeys(keys)) app.handleMessage({ t: 'key', key: k.key, ctrl: k.ctrl, alt: k.alt });
+        },
+        text,
+        frame: () => frame,
+        until: async (what, cond) => {
+            const start = Date.now();
+            while (!cond()) {
+                if (Date.now() - start > 5000) throw new Error(`timed out waiting for ${what}\n${text()}`);
+                await new Promise((r) => setTimeout(r, 10));
+            }
+        },
+        done: () => {
+            app.dispose();
+            try {
+                process.chdir(cwd);
+            } catch {
+                process.chdir(os.tmpdir());
+            }
+            fs.rmSync(dir, { recursive: true, force: true });
+        },
+    };
+}
+
+test('`,h` runs the import code action for the symbol under the cursor', async () => {
+    const h = importHarness('fn main() {\n    foo();\n}\n');
+    try {
+        await h.until('server', () => h.app.lsp.clientFor(h.file)?.state === 'running');
+        h.app.editor.cursor = pos(1, 4);
+        h.type(',h');
+        await h.until('import', () => h.app.editor.buffer.text().startsWith('use foo;\n'));
+        assert.equal(h.app.editor.buffer.text(), 'use foo;\nfn main() {\n    foo();\n}');
+    } finally {
+        h.done();
+    }
+});
+
+test('`,m` runs every Import code action in the file, de-duplicated', async () => {
+    const h = importHarness('fn main() {\n    foo();\n    bar();\n    foo();\n}\n');
+    try {
+        await h.until('server', () => h.app.lsp.clientFor(h.file)?.state === 'running');
+        h.type(',m');
+        await h.until('imports', () => {
+            const t = h.app.editor.buffer.text();
+            return t.includes('use foo;') && t.includes('use bar;');
+        });
+        const t = h.app.editor.buffer.text();
+        assert.equal(t, 'use bar;\nuse foo;\nfn main() {\n    foo();\n    bar();\n    foo();\n}');
+        assert.equal(t.split('use foo;').length - 1, 1, 'one import per symbol, duplicates de-duplicated');
+        assert.ok(!t.includes('use baz;'), 'unused symbols not imported');
+    } finally {
+        h.done();
+    }
+});
+
+test('`,m` re-fetches after each action and does not re-run invalidated ones', async () => {
+    // Server returns a static list plus an action appended once `foo` is imported;
+    // `Import `bar`` disappears once `bar` is imported, and duplicates are collapsed.
+    const dir = tempDir('lsp-import-invalidate');
+    const script = path.join(dir, 'server.js');
+    const server = String.raw`
+let input = Buffer.alloc(0);
+const docs = new Map();
+let ranBar = false;
+function send(msg){const b=Buffer.from(JSON.stringify({jsonrpc:'2.0',...msg}));process.stdout.write('Content-Length: '+b.length+'\r\n\r\n');process.stdout.write(b);}
+function handle(msg){const p=msg.params;switch(msg.method){
+  case 'initialize': return {capabilities:{textDocumentSync:{openClose:true,change:1},codeActionProvider:true}};
+  case 'textDocument/didOpen': docs.set(p.textDocument.uri,p.textDocument.text); return;
+  case 'textDocument/didChange': docs.set(p.textDocument.uri,p.contentChanges[0].text); return;
+  case 'textDocument/codeAction': {
+    const uri=p.textDocument.uri; const text=docs.get(uri)||'';
+    const imp=(name)=>({title:'Import \`'+name+'\`',kind:'quickfix',edit:{changes:{[uri]:[{range:{start:{line:0,character:0},end:{line:0,character:0}},newText:'use '+name+';\n'}]}}});
+    const out=[];
+    // \`foo\` import offered until \`use foo;\` present (then invalidated)
+    if (!/^use foo;/m.test(text)) { out.push(imp('foo')); out.push(imp('foo')); }
+    // \`bar\` import offered only after \`foo\` was imported, once
+    if (/^use foo;/m.test(text) && !/^use bar;/m.test(text)) out.push(imp('bar'));
+    return out;
+  }
+  case 'shutdown': return null; case 'exit': process.exit(0);
+} return null;}
+process.stdin.on('data',(chunk)=>{input=Buffer.concat([input,chunk]);for(;;){const end=input.indexOf('\r\n\r\n');if(end<0)return;const length=Number(/Content-Length: (\d+)/.exec(input.subarray(0,end).toString())[1]);if(input.length<end+4+length)return;const msg=JSON.parse(input.subarray(end+4,end+4+length).toString());input=input.subarray(end+4+length);const result=handle(msg);if(msg.id!==undefined&&msg.method)send({id:msg.id,result:result===undefined?null:result});}});
+`;
+    fs.writeFileSync(script, server);
+    const file = path.join(dir, 'main.rs');
+    fs.writeFileSync(file, 'fn main() {\n    foo();\n    bar();\n}\n');
+    const spec: ServerSpec = { name: 'fake-ls', languageId: (f) => (f.endsWith('.rs') ? 'rust' : undefined), commands: () => [{ command: process.execPath, args: [script] }], root: (f) => path.dirname(f) };
+    const cwd = process.cwd();
+    const app = new WimApp({ path: file, dashboard: false, icons: false, clipboard: new MemoryClipboard(), servers: [spec], onFrame: () => {}, onQuit: () => {} });
+    app.handleMessage({ t: 'resize', width: 1000, height: 600, charW: 10, lineH: 20 });
+    try {
+        const start = Date.now();
+        while (app.lsp.clientFor(file)?.state !== 'running') {
+            if (Date.now() - start > 5000) throw new Error('server did not start');
+            await new Promise((r) => setTimeout(r, 10));
+        }
+        for (const k of parseKeys(',m')) app.handleMessage({ t: 'key', key: k.key, ctrl: k.ctrl, alt: k.alt });
+        const until = Date.now();
+        while (!app.editor.buffer.text().includes('use bar;')) {
+            if (Date.now() - until > 5000) throw new Error('timed out\n' + app.editor.buffer.text());
+            await new Promise((r) => setTimeout(r, 10));
+        }
+        const t = app.editor.buffer.text();
+        assert.equal(t.split('use foo;').length - 1, 1, '`foo` imported exactly once, duplicates de-duplicated');
+        assert.equal(t.split('use bar;').length - 1, 1, '`bar`, only offered after `foo`, imported after re-fetch');
+    } finally {
+        app.dispose();
+        process.chdir(cwd);
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});

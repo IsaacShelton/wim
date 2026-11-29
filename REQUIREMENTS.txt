@@ -120,10 +120,16 @@ made where a request was open to interpretation.
      windows, 13).
 5.2  Key bindings follow the user's Neovim 0.10.4 configuration in
      ~/.config/nvim wherever Wim has the feature they use.
-     Decided: mappings for plugins Wim doesn't have (gitsigns, Rust
-     auto-import) are left out. Telescope's pickers become Wim's own
-     picker (see 7 and 8), nvim-spider's motions Wim's own (2.9), and the
-     theme toggle switches Wim's themes (12).
+     Decided: mappings for plugins Wim doesn't have (gitsigns) are left
+     out. Telescope's pickers become Wim's own picker (see 7 and 8),
+     nvim-spider's motions Wim's own (2.9), the theme toggle switches
+     Wim's themes (12), and Rust auto-import is Wim's own using code
+     actions: `,h` runs the code action importing the symbol under the
+     cursor if one exists, and `,m` runs the "Import" code action for
+     every missing symbol in the file (titles starting with the word
+     "Import", de-duplicated, re-fetching after each run since actions
+     may be invalidated; `,m` still toggles rendered Markdown on a
+     Markdown file).
 
 
 6. macOS text editing in Insert mode

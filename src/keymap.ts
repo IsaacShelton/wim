@@ -57,7 +57,10 @@ export type Command =
     | 'InsertCharAfter'
     /** The project menu: open a folder, close the open one, or edit Wim's
      * settings. */
-    | 'ProjectMenu';
+    | 'ProjectMenu'
+    /** `,m`: run the "Import" code action for every missing symbol in the
+     * file; on Markdown, as before, switch between editing and rendered. */
+    | 'ImportAllMissing';
 
 /** Language server features. */
 export type LspAction =
@@ -66,6 +69,12 @@ export type LspAction =
     | { t: 'Hover' }
     | { t: 'Rename' }
     | { t: 'CodeAction' }
+    /** `,h`: run the code action importing the symbol under the cursor,
+     * if there is one. */
+    | { t: 'ImportSymbol' }
+    /** `,m`: run the "Import" code action for every missing symbol in the
+     * file, re-fetching after each so stale actions aren't run. */
+    | { t: 'ImportAllMissing' }
     | { t: 'DocumentSymbols' }
     | { t: 'WorkspaceSymbols' }
     | { t: 'Format' }
@@ -175,7 +184,7 @@ export class Keymap {
             [N, '<leader>t]', command('TerminalNext')],
             [N, '<leader>t[', command('TerminalPrev')],
             [N, '<leader>th', command('ToggleTheme')],
-            [N, '<leader>m', command('ToggleMarkdownView')],
+            [N, '<leader>m', command('ImportAllMissing')],
             [N, '<leader>tw', command('ToggleWrap')],
             [N, '<leader>td', command('ToggleDeletedLines')],
             // The project menu: folders and Wim's settings.
@@ -204,6 +213,7 @@ export class Keymap {
             [N, '<leader>S', lsp({ t: 'DocumentSymbols' })],
             [N, '<leader>fs', lsp({ t: 'WorkspaceSymbols' })],
             [N, '<leader>ra', lsp({ t: 'Rename' })],
+            [N, '<leader>h', lsp({ t: 'ImportSymbol' })],
             [NV, '<leader>ca', lsp({ t: 'CodeAction' })],
             [NV, '<leader>f', lsp({ t: 'Format' })],
             [N, 'K', lsp({ t: 'Hover' })],

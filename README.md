@@ -303,7 +303,7 @@ are drawn sharp. The status line shows the zoom.
 
 ## Markdown
 
-`,m` or `:MarkdownPreview` switches a Markdown file between editing it and reading it rendered:
+`,m` (on a Markdown file) or `:MarkdownPreview` switches a Markdown file between editing it and reading it rendered:
 markup dropped, paragraphs wrapped, code highlighted and tables drawn. `j`/`k`, Ctrl+d/u/f/b,
 Space, `gg` and `G` scroll it; `,m` again goes back to the text at the same place.
 
@@ -502,7 +502,7 @@ Normal-mode mappings don't apply in the middle of a command, so `f,` still finds
 | `,x` / `,X` / `,K` | Normal | Close this buffer / all buffers / all other buffers |
 | `,p` / `,P` | Normal, Visual | Paste the last yank (`"0p` / `"0P`) |
 | `,d` | Normal, Visual | `dd` |
-| `,m` | Normal | Switch a Markdown file between editing it and reading it rendered (see [Markdown](#markdown)) |
+| `,m` | Normal | On a Markdown file, switch between editing it and reading it rendered (see [Markdown](#markdown)); otherwise run the "Import" code action for every missing symbol in the file (a no-op where no import code action is offered) |
 | `gf` / Enter | Normal | Follow the Markdown link under the cursor (`gf` elsewhere: open the file named under the cursor; Enter elsewhere: as usual) |
 | Option+j / Option+k (`∆` `˚`) | Normal, Visual | `}` / `{` |
 | `[f` / `]f` | Normal, Visual | Jump to the outermost enclosing `{` / `}` |
@@ -516,6 +516,7 @@ Normal-mode mappings don't apply in the middle of a command, so `f,` still finds
 | `gr` | Normal | References, in a picker |
 | `K` / `zK` | Normal | Hover documentation |
 | `,ra` | Normal | Rename the symbol under the cursor |
+| `,h` | Normal | Run the code action for importing the symbol under the cursor, if one is offered |
 | `,ca` | Normal, Visual | Code actions for the cursor or selection |
 | `,f` | Normal, Visual | Format the buffer |
 | `,S` / `,fs` | Normal | Document symbols / workspace symbols (searched as you type) |
@@ -530,9 +531,10 @@ Normal-mode mappings don't apply in the middle of a command, so `f,` still finds
 On Windows and Linux, Alt works like Option in these mappings (Alt+j is `}`, Alt+Shift+j moves
 lines, and so on).
 
-Mappings for plugins Wim doesn't have (gitsigns, Rust auto-import, inlay hints) are left
+Mappings for plugins Wim doesn't have (gitsigns, inlay hints) are left
 out, as is the `=` re-indent step of the line-moving
-mappings.
+mappings. (Rust auto-import is Wim's own: `,h` imports the symbol under the
+cursor, `,m` imports every missing symbol in the file.)
 
 **Ex commands:** `:w [file]`, `:q[!]`, `:wq`, `:x`, `ZZ`, `ZQ`, `:e[!] [file]` (Tab completes paths),
 `:[range]s/pat/rep/[gie]` (`\1` and `&` in the replacement), `:d`, `:y`, `:m`, `:t`, `:>`, `:<`,
