@@ -365,9 +365,13 @@ export class OpenCodeBackend implements AgentBackend {
 
     async history(id: string): Promise<HistoryMessage[]> {
         const host = await this.host();
-        const result = await host.message.list({ sessionID: id });
+        const result = await host.message.list({ sessionID: id, order: 'asc' });
         const messages: HistoryMessage[] = [];
-        for (const m of result?.data ?? []) {
+        // Oldest first, so the conversation reads top to bottom. OpenCode can
+        // return newest first; `order: 'asc'` asks otherwise, and sorting
+        // keeps it right regardless.
+        const ordered = [...(result?.data ?? [])].sort((a: any, b: any) => (a?.time?.created ?? 0) - (b?.time?.created ?? 0));
+        for (const m of ordered) {
             if (m.type === 'user') {
                 const content: any[] = [{ type: 'text', text: m.text ?? '' }];
                 for (let i = 0; i < (m.files?.length ?? 0); i++) content.push({ type: 'image' });

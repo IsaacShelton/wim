@@ -734,6 +734,26 @@ test('OpenCode adds Promise.withResolvers on older Node versions', () => {
     assert.equal(result.status, 0, result.stderr);
 });
 
+test('OpenCode session history reads oldest first, in chronological order', async () => {
+    // message.list can return newest first; a restored session must read
+    // top to bottom (asking for `order: asc`, and sorted regardless).
+    const data = [
+        { type: 'user', time: { created: 300 }, text: 'third' },
+        { type: 'assistant', time: { created: 400 }, content: [{ type: 'text', text: 'fourth' }] },
+        { type: 'user', time: { created: 100 }, text: 'first' },
+        { type: 'assistant', time: { created: 200 }, content: [{ type: 'text', text: 'second' }] },
+    ];
+    let askedOrder: string | undefined;
+    const host = { message: { list: (input: { order?: string }) => { askedOrder = input.order; return Promise.resolve({ data }); } } };
+    const backend = new OpenCodeBackend(() => Promise.resolve(host));
+    const history = await backend.history('s');
+    assert.equal(askedOrder, 'asc');
+    assert.deepEqual(
+        history.map((m) => (m.message as { content: { text: string }[] }).content[0]?.text ?? (m.message as { text?: string }).text),
+        ['first', 'second', 'third', 'fourth'],
+    );
+});
+
 test('OpenCode measures context from the last step, not the session totals', () => {
     // What message.list returns, newest first: one still streaming, then
     // the last steps. A session's totals add up every request it made.
