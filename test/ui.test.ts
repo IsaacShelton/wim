@@ -17,7 +17,7 @@ import { configPath, defaultConfig } from '../src/config';
 import { parseKeys } from '../src/editor/keys';
 import { FileTree } from '../src/filetree';
 import { Glide } from '../src/glide';
-import { GitDiff, diffLines, lineChanges, readBase } from '../src/gitdiff';
+import { GitDiff, deletedLines, diffLines, lineChanges, readBase } from '../src/gitdiff';
 import { Buffer as TextBuffer } from '../src/editor/buffer';
 import { C, Cache, JS, MARKDOWN, RUST, State, Token, detect, highlightLine, NORMAL } from '../src/highlight';
 import * as icons from '../src/icons';
@@ -555,6 +555,28 @@ test('each line is marked as added, changed or next to removed lines', () => {
     assert.deepEqual(changes('', 'ab'), ['Added', 'Added'], 'a file git doesn\'t track yet');
 });
 
+test('deleted lines are placed below the lines that replaced them', () => {
+    const gone = (base: string, current: string): [number, string[]][] => [...deletedLines(base.split(''), current.split(''))];
+    assert.deepEqual(gone('abc', 'abc'), []);
+    assert.deepEqual(gone('abc', 'abxc'), [], 'insertions remove nothing');
+    assert.deepEqual(gone('abc', 'axc'), [[1, ['b']]], 'under the new line');
+    assert.deepEqual(gone('abc', 'axyc'), [[2, ['b']]], 'under the last of several new lines');
+    assert.deepEqual(gone('abcd', 'aXd'), [[1, ['b', 'c']]], 'several removed lines keep their order');
+    assert.deepEqual(gone('abc', 'ac'), [[0, ['b']]], 'under the line above a deletion');
+    assert.deepEqual(gone('abc', 'bc'), [[-1, ['a']]], 'above the first line');
+});
+
+test('the git diff keeps the removed text with the line marks', () => {
+    const diff = new GitDiff(() => ['one', 'two', 'three']);
+    const buf = TextBuffer.fromText('one\nTWO\nthree\n');
+    assert.deepEqual(diff.lineChanges('a.txt', buf), [undefined, 'Modified', undefined]);
+    assert.deepEqual([...diff.deletedLines('a.txt', buf)!], [[1, ['two']]]);
+    buf.replaceLine(2, Array.from('THREE'));
+    assert.deepEqual([...diff.deletedLines('a.txt', buf)!], [[2, ['two', 'three']]]);
+    assert.deepEqual(diff.lineChanges('a.txt', buf), [undefined, 'Modified', 'Modified']);
+    assert.equal(diff.deletedLines(undefined, buf), undefined, 'no file');
+});
+
 test('git changes are against the index, and follow edits', (t) => {
     const root = tempDir('gitdiff');
     const git = (...args: string[]) => spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args]);
@@ -613,6 +635,116 @@ test('changed lines are marked at the left of the gutter', (t) => {
         assert.ok(added, 'a mark for the new line');
         assert.equal(added[5], theme.GIT_ADD);
         assert.equal(added[2], 20, 'beside the second line');
+    } finally {
+        process.chdir(cwd);
+        fs.rmSync(root, { recursive: true });
+    }
+});
+
+test(',td shows deleted git lines below their replacements on red', (t) => {
+    const root = tempDir('gitdiff-deleted');
+    const git = (...args: string[]) => spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args]);
+    if (git('init', '-q').status !== 0) {
+        t.skip('git is not available');
+        return;
+    }
+    const file = path.join(root, 'a.txt');
+    fs.writeFileSync(file, 'one\ntwo\nthree\nfour\n');
+    git('add', 'a.txt');
+    git('commit', '-q', '-m', 'first');
+    const cwd = process.cwd();
+    try {
+        const h = harness(file);
+        h.app.editor.buffer.replaceLine(1, Array.from('TWO'));
+        h.app.editor.cursor = { line: 3, col: 0 };
+        h.app.render();
+        const frame = () => h.frames[h.frames.length - 1];
+        const texts = () => frame().filter((c) => c[0] === 'text').map((c) => c[3]);
+        const at = (s: string) => frame().find((c) => c[0] === 'text' && c[3] === s);
+        const yOf = (c: DrawCmd | undefined): number | undefined => (c && c[0] === 'text' ? c[2] : undefined);
+        const before = h.carets[h.carets.length - 1];
+
+        assert.ok(!texts().includes('two'), 'the original is hidden by default');
+        h.type(',td');
+        assert.ok(h.app.editor.options.showdeleted, ',td turns it on');
+        assert.ok(texts().includes('two'), 'the original line is drawn');
+        const bands = frame().filter((c) => c[0] === 'rect' && c[5] === theme.DIFF_DELETE_BG);
+        assert.equal(bands.length, 1, 'a red band for the deleted line');
+        assert.equal(bands[0][4], 20, 'one line high');
+        const replacement = at('TWO');
+        const deleted = at('two');
+        assert.ok(replacement && deleted);
+        assert.equal(yOf(deleted)! - yOf(replacement)!, 20, 'below the line that replaced it');
+        const after = h.carets[h.carets.length - 1];
+        assert.ok(before && after);
+        assert.equal(after.y - before.y, 20, 'the caret follows its line down');
+
+        // A click on the removed row lands on the line it belongs to.
+        h.send({ t: 'mouse', kind: 'down', x: 60, y: yOf(deleted)! + 10 });
+        assert.equal(h.app.editor.cursor.line, 1);
+
+        h.type(',td');
+        assert.ok(!h.app.editor.options.showdeleted, ',td turns it off again');
+        assert.ok(!texts().includes('two'), 'and the deleted line is gone');
+    } finally {
+        process.chdir(cwd);
+        fs.rmSync(root, { recursive: true });
+    }
+});
+
+test('lines removed from the start of a file are shown above it', (t) => {
+    const root = tempDir('gitdiff-start');
+    const git = (...args: string[]) => spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args]);
+    if (git('init', '-q').status !== 0) {
+        t.skip('git is not available');
+        return;
+    }
+    const file = path.join(root, 'a.txt');
+    fs.writeFileSync(file, 'one\ntwo\n');
+    git('add', 'a.txt');
+    git('commit', '-q', '-m', 'first');
+    const cwd = process.cwd();
+    try {
+        const h = harness(file);
+        h.type('ggdd,td');
+        const frame = h.frames[h.frames.length - 1];
+        const yOf = (s: string): number | undefined => {
+            const c = frame.find((c) => c[0] === 'text' && c[3] === s);
+            return c && c[0] === 'text' ? c[2] : undefined;
+        };
+        assert.ok(yOf('one') !== undefined, 'the removed first line is drawn');
+        assert.equal(yOf('two')! - yOf('one')!, 20, 'just above the line that replaced it');
+        assert.equal(h.app.editor.buffer.text(), 'two', 'the buffer is unchanged');
+    } finally {
+        process.chdir(cwd);
+        fs.rmSync(root, { recursive: true });
+    }
+});
+
+test('many deleted lines do not push the caret out of the view', (t) => {
+    const root = tempDir('gitdiff-scroll');
+    const git = (...args: string[]) => spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args]);
+    if (git('init', '-q').status !== 0) {
+        t.skip('git is not available');
+        return;
+    }
+    const file = path.join(root, 'a.txt');
+    const lines: string[] = [];
+    for (let i = 0; i < 40; i++) lines.push(`line ${i}`);
+    fs.writeFileSync(file, lines.join('\n') + '\n');
+    git('add', 'a.txt');
+    git('commit', '-q', '-m', 'first');
+    const cwd = process.cwd();
+    try {
+        const h = harness(file);
+        h.type('gg5j30ddj');
+        const ed = h.app.editor;
+        assert.equal(ed.cursor.line, 6);
+        assert.equal(ed.scrollTop, 0, 'the 30 removed lines are still hidden');
+        h.type(',td');
+        assert.ok(ed.scrollTop > 0, 'the view follows the caret past the removed lines');
+        const caret = h.carets[h.carets.length - 1]!;
+        assert.ok(caret.y >= 0 && caret.y + caret.h <= 600 - 40, 'and the caret is on screen');
     } finally {
         process.chdir(cwd);
         fs.rmSync(root, { recursive: true });
@@ -781,6 +913,11 @@ test('leader mappings', () => {
     assert.deepEqual(map.lookup('Normal', parseKeys(',y'), false), { t: 'None' });
     assert.deepEqual(map.lookup('Insert', parseKeys(',;'), false), { t: 'None' });
     assert.equal(map.lookup('Normal', parseKeys(',k'), false).t, 'Exact', 'the project menu is not ambiguous');
+    assert.deepEqual(map.lookup('Normal', parseKeys(',td'), false), {
+        t: 'Exact',
+        rhs: { t: 'Command', command: 'ToggleDeletedLines' },
+        ambiguous: false,
+    });
 });
 
 test('the tree only gets window and ex mappings', () => {

@@ -4,7 +4,7 @@
 // file or toggle a directory, `l` expands, `h` collapses (or goes to the
 // parent), `a` creates a file or directory, `r` renames one, `d` deletes one (after asking),
 // `R` re-reads the disk, `q` hides the tree, `<Esc>` returns to the editor.
-// `<BS>` collapses like `h`.
+// `<BS>` collapses like `h`. `zz` centers the selection vertically.
 //
 // Names are colored by their git status; a directory takes the status of
 // what's changed inside it. nvim-tree's special files are underlined.
@@ -75,6 +75,7 @@ export class FileTree {
     scroll = 0;
     private viewRows = 20;
     private pendingG = false;
+    private pendingZ = false;
 
     /** Whether git's ignored paths and status are still to be read. */
     private gitPending: boolean;
@@ -351,7 +352,9 @@ export class FileTree {
 
     handleKey(key: KeyInput): TreeAction {
         const afterG = this.pendingG;
+        const afterZ = this.pendingZ;
         this.pendingG = false;
+        this.pendingZ = false;
         const half = Math.max(Math.floor(this.viewRows / 2), 1);
         const k = key.key;
         const plain = !key.ctrl;
@@ -362,6 +365,10 @@ export class FileTree {
         else if (k === 'g' && plain && afterG) this.select(0);
         else if (k === 'g' && plain) this.pendingG = true;
         else if (k === 'G' && plain) this.select(Number.MAX_SAFE_INTEGER);
+        else if (k === 'z' && plain && afterZ) {
+            const max = this.maxScroll();
+            this.scroll = Math.min(Math.max(this.selected - Math.floor(this.viewRows / 2), 0), max);
+        } else if (k === 'z' && plain) this.pendingZ = true;
         else if (k === 'Enter' || (k === 'o' && plain)) return this.activate();
         else if ((k === 'l' && plain) || k === 'Right') {
             const row = this.rows[this.selected];

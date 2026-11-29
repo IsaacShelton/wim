@@ -492,6 +492,7 @@ Normal-mode mappings don't apply in the middle of a command, so `f,` still finds
 | Ctrl+PageDown / Ctrl+PageUp | Terminal | Next / previous terminal tab |
 | `,th` | Normal | Switch between Wim's colors (One Dark) and Nord |
 | `,tw` | Normal | Turn line wrapping on or off (`:set wrap!`) |
+| `,td` | Normal | Show or hide the lines git removed, below the lines that replaced them (`:set showdeleted!`) |
 | `,k` | Normal | The project menu: switch to a recent project, open another folder, close the current one, or open Wim's configuration (`d` removes a recent project, with confirmation) |
 | Ctrl+y | Normal | Forward in the jump list (`<C-i>`, which is Tab in a terminal) |
 | `,w` `,b` `,e` `,ge` | Normal, Visual, after an operator | Like `w`, `b`, `e`, `ge` for subwords (nvim-spider): camelCase humps, snake_case parts and digit runs; single punctuation is skipped |
@@ -550,8 +551,8 @@ it was closed.
 
 **Options (`:set`):** `number`, `relativenumber` (both on by default: relative numbers, with
 the absolute number on the cursor line), `ignorecase`, `smartcase`, `hlsearch`,
-`incsearch`, `expandtab`, `autoindent`, `autopairs`, `wrap`, `context`, `tabstop`, `shiftwidth`, `scrolloff`,
-`clipboard=unnamed`. Each supports the `no`, `!` and `?` forms.
+`incsearch`, `expandtab`, `autoindent`, `autopairs`, `wrap`, `context`, `showdeleted`, `tabstop`, `shiftwidth`,
+`scrolloff`, `clipboard=unnamed`. Each supports the `no`, `!` and `?` forms.
 
 **Desktop additions:** click to place the cursor, drag to select, Cmd+C / Cmd+X copy or cut the
 selection, Cmd+V pastes, Cmd+S saves, Cmd+L shows the agents panel, Cmd+J the terminal, Cmd+T a new
@@ -580,6 +581,12 @@ such rows, and they never cover the cursor's line; clicking one jumps to it. The
 found from the indentation alone (no language server needed), in any file, skipping blank
 lines, comments and lines that only close a block. `:set nocontext` turns it off (also Context
 at Top in the right-click menu), and `editor.context` in the settings file starts it off.
+
+**Deleted lines:** `,td` (or `:set showdeleted!`) shows what git's copy of a file had where the
+lines under the cursor now are. The original lines are drawn under the lines that replaced them,
+on a red background, as in a diff; a red bar marks them in the gutter. They are display-only:
+the buffer is unchanged, the caret and mouse clicks still follow the real lines, and `,td` again
+hides them. Only files git knows about are diffed, against the index, including unsaved edits.
 
 ## Terminal
 

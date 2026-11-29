@@ -483,7 +483,8 @@ type BoolOption =
     | 'autoindent'
     | 'autopairs'
     | 'context'
-    | 'wrap';
+    | 'wrap'
+    | 'showdeleted';
 const BOOL_OPTIONS: readonly string[] = [
     'number',
     'relativenumber',
@@ -496,6 +497,7 @@ const BOOL_OPTIONS: readonly string[] = [
     'autopairs',
     'context',
     'wrap',
+    'showdeleted',
 ];
 
 function setOptions(ed: Editor, args: string): void {
@@ -513,6 +515,7 @@ function setOptions(ed: Editor, args: string): void {
                 flag(o.autopairs, 'autopairs'),
                 flag(o.context, 'context'),
                 flag(o.wrap, 'wrap'),
+                flag(o.showdeleted, 'showdeleted'),
                 `tabstop=${o.tabstop}`,
                 `shiftwidth=${o.shiftwidth}`,
                 `scrolloff=${o.scrolloff}`,

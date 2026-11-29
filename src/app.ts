@@ -379,6 +379,12 @@ export class WimApp {
         this.editor.options.wrap = this.config.editor.wrap;
         this.editor.options.context = this.config.editor.context;
         this.editor.registers.yankToClipboard = this.config.editor.yankClipboard;
+        // The deleted lines the view draws take rows away from the cursor.
+        this.editor.extraRowsAbove = (line) => {
+            if (!this.editor.options.showdeleted) return 0;
+            const deleted = this.gitDiff.deletedLines(this.editor.filePath, this.editor.buffer);
+            return deletedRowsBefore(deleted, Math.floor(this.editor.scrollTop), line);
+        };
         const refresh = (): void => this.refresh();
         this.lsp = new LspManager(this.editor, opts.servers ?? defaultServers(), { refresh });
         this.features = new LspFeatures(this.editor, this.lsp, {
@@ -849,6 +855,9 @@ export class WimApp {
                 break;
             case 'ToggleWrap':
                 this.toggleWrap();
+                break;
+            case 'ToggleDeletedLines':
+                this.toggleDeletedLines();
                 break;
             case 'ProjectMenu':
                 this.openProjectMenu();
@@ -2543,6 +2552,14 @@ export class WimApp {
         this.editor.setMessage(o.wrap ? 'wrap' : 'nowrap');
     }
 
+    /** Show the lines git removed below the lines that replaced them, on a
+     * red background, or not. */
+    private toggleDeletedLines(): void {
+        const o = this.editor.options;
+        o.showdeleted = !o.showdeleted;
+        this.editor.setMessage(o.showdeleted ? 'showdeleted' : 'noshowdeleted');
+    }
+
     /** Show the lines the cursor is inside at the top of the view, or not. */
     private toggleContext(): void {
         const o = this.editor.options;
@@ -2552,7 +2569,7 @@ export class WimApp {
 
     private posAt(layout: Layout, x: number, y: number): Pos {
         const ed = this.editor;
-        const row = Math.max(Math.floor((y - layout.textArea.top) / layout.lineH), 0);
+        let row = Math.max(Math.floor((y - layout.textArea.top) / layout.lineH), 0);
         // A click on a context row at the top of the view goes to its line,
         // where its text starts there.
         const context = ed.options.context ? contextLines(ed.buffer, ed.cursor.line, ed.options.tabstop) : [];
@@ -2564,10 +2581,12 @@ export class WimApp {
             const dcol = Math.max(Math.floor((x - layout.textLeft) / layout.charW), 0);
             return pos(line, ed.colFromDisplay(line, dcol));
         }
-        if (ed.options.wrap) return ed.posFromRow(row, Math.floor((x - layout.textLeft) / layout.charW));
-        const line = Math.min(ed.scrollTop + row, ed.buffer.lastLine());
-        const dcol = Math.max(Math.floor((x - layout.textLeft) / layout.charW), 0) + ed.scrollLeft;
-        return pos(line, ed.colFromDisplay(line, dcol));
+        const first = Math.floor(ed.scrollTop);
+        const deleted = ed.options.showdeleted ? this.gitDiff.deletedLines(ed.filePath, ed.buffer) : undefined;
+        const { real, line } = rowInView(row, first, rowsAt, deleted, last);
+        const dcol = Math.max(Math.floor((x - layout.textLeft) / layout.charW), 0);
+        if (ed.options.wrap) return ed.posFromRow(real, dcol);
+        return pos(line, ed.colFromDisplay(line, dcol + ed.scrollLeft));
     }
 
     /** The window's close button, Cmd+Q or Cmd+W. The first request with
@@ -2901,6 +2920,7 @@ export class WimApp {
                 signCols: this.signCols(file),
                 diagnostics: this.lsp.diagnosticsFor(file, buffer),
                 gitChanges: this.gitDiff.lineChanges(file, buffer),
+                deleted: ed.options.showdeleted ? this.gitDiff.deletedLines(file, buffer) : undefined,
                 references: active ? this.features.highlights() : [],
                 flash: active ? this.flash : undefined,
                 context: ed.options.context ? contextLines(buffer, cursor.line, ed.options.tabstop) : [],
@@ -3077,6 +3097,9 @@ interface TextView {
     /** How each line differs from git's copy, when the file is in a
      * repository. */
     gitChanges: readonly (LineChange | undefined)[] | undefined;
+    /** The original lines of git's copy, keyed by the buffer line they are
+     * shown under (`-1` for the very start). Only set when they're shown. */
+    deleted: ReadonlyMap<number, readonly string[]> | undefined;
     references: [Pos, Pos][];
     flash: Flash | undefined;
     /** The lines the cursor is inside, for the context at the top of the
@@ -3084,6 +3107,38 @@ interface TextView {
     context: readonly number[];
     /** A language server's semantic token spans for a line, if it has them. */
     semantic: (line: number, chars: readonly string[]) => highlight.Span[] | undefined;
+}
+
+/** How many rows of deleted lines are drawn above `line`, counting from the
+ * top line `first`: rows anchored above it have scrolled out of view. */
+function deletedRowsBefore(deleted: TextView['deleted'], first: number, line: number): number {
+    if (!deleted) return 0;
+    let n = first <= 0 ? deleted.get(-1)?.length ?? 0 : 0;
+    for (let l = Math.max(first, 0); l < line; l++) n += deleted.get(l)?.length ?? 0;
+    return n;
+}
+
+/** The real row from the top of the view, and the buffer line, at a screen
+ * row counting the deleted rows drawn below each line. A row showing a
+ * deleted line belongs to the line it is shown under. */
+function rowInView(row: number, first: number, rowsAt: (line: number) => number, deleted: TextView['deleted'], last: number): { real: number; line: number } {
+    let left = row;
+    let real = 0;
+    if (first <= 0) {
+        const before = deleted?.get(-1)?.length ?? 0;
+        if (left < before) return { real: 0, line: 0 };
+        left -= before;
+    }
+    for (let line = Math.max(first, 0); line <= last; line++) {
+        const parts = rowsAt(line);
+        if (left < parts) return { real: real + left, line };
+        left -= parts;
+        real += parts;
+        const gone = deleted?.get(line)?.length ?? 0;
+        if (left < gone) return { real, line };
+        left -= gone;
+    }
+    return { real, line: last };
 }
 
 /** A window to paint. */
@@ -3467,6 +3522,13 @@ class Painter {
 
         this.clip(area);
         const last = buf.lastLine();
+        // Lines removed from the very start of the file sit above line 0.
+        if (first === 0) {
+            for (const text of v.deleted?.get(-1) ?? []) {
+                this.paintDeletedLine(v, text, lang, 0, startY);
+                startY += lh;
+            }
+        }
         let line = first;
         for (let y = startY; y < endY; line++) {
             if (line > last) {
@@ -3540,6 +3602,12 @@ class Painter {
                 this.lineText(v, chars, spans, y, left, wrap ? v.cols : v.cols + 1);
                 this.lineDiagnostics(v, line, y, diags, left, right, part === parts - 1);
             }
+            // What git had where this line (or these wrapped rows) is now:
+            // below the new text, as in a diff.
+            for (const text of v.deleted?.get(line) ?? []) {
+                this.paintDeletedLine(v, text, lang, line, y);
+                y += lh;
+            }
         }
         this.paintContext(v, lang, first, rowsOf);
         this.cmds.push(['unclip']);
@@ -3584,6 +3652,22 @@ class Painter {
         // A line under the rows, to set them off from the text below.
         const bottom = v.area.top + rows.length * lh;
         this.rect(rect(v.area.left, bottom - 1, v.area.right, bottom), theme.CURSOR_LINE);
+    }
+
+    /** A line git removed, drawn below the lines that replaced it: red
+     * background, a red mark in the gutter, and the old text in its colors. */
+    private paintDeletedLine(v: TextView, text: string, lang: highlight.Language | undefined, anchor: number, y: number): void {
+        const { layout } = this;
+        const lh = layout.lineH;
+        this.rect(rect(v.area.left, y, v.area.right, y + lh), theme.DIFF_DELETE_BG);
+        this.rect(rect(v.area.left, y, v.area.left + GIT_MARK_WIDTH, y + lh), theme.GIT_DELETE);
+        const chars = Array.from(text);
+        let spans: highlight.Span[] = [];
+        if (lang) {
+            const state = this.st.highlightCache(v.bufferId).stateAt(lang, v.buffer, Math.max(anchor, 0));
+            spans = highlight.highlightLine(lang, chars, state)[0];
+        }
+        this.lineText(v, chars, spans, y, v.wrap ? 0 : v.scrollLeft, v.wrap ? v.cols : v.cols + 1);
     }
 
     /** A line's git change at the left of the gutter: a thin bar beside a
@@ -3773,7 +3857,10 @@ class Painter {
         // `editor.smoothCaret`.
         const shown = this.st.shown;
         const wrapped = shown.wrapped;
-        const y = area.top + (wrapped ? wrapped.row : shown.line - shown.top) * layout.lineH;
+        const content = this.st.panes.find((p) => p.active)?.content;
+        const deleted = content?.t === 'Text' ? content.view.deleted : undefined;
+        const rowsAbove = deletedRowsBefore(deleted, Math.floor(shown.top), Math.floor(shown.line));
+        const y = area.top + (wrapped ? wrapped.row : shown.line - shown.top) * layout.lineH + rowsAbove * layout.lineH;
         if (isCmdLine(mode) || y + layout.lineH <= area.top || y >= area.bottom) return;
         const dcol = ed.displayCol(cursor.line, cursor.col);
         if (dcol < ed.scrollLeft) return;

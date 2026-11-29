@@ -93,6 +93,8 @@ const ONE_DARK = {
     GIT_ADD: '#98c379',
     GIT_CHANGE: '#61afef',
     GIT_DELETE: '#e06c75',
+    /** The background of deleted lines shown inside the buffer. */
+    DIFF_DELETE_BG: 'rgba(224, 108, 117, 0.28)',
 
     /** The terminal's 16 colors: black, red, green, yellow, blue, magenta,
      * cyan and white, then their bright forms. */
@@ -189,6 +191,7 @@ const NORD: Theme = {
     GIT_ADD: '#A3BE8C', // GitSignsAdd
     GIT_CHANGE: '#EBCB8B', // GitSignsChange
     GIT_DELETE: '#BF616A', // GitSignsDelete
+    DIFF_DELETE_BG: 'rgba(191, 97, 106, 0.30)',
 
     // Nord's terminal colors.
     ANSI: [

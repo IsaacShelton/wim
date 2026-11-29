@@ -45,6 +45,9 @@ export interface Options {
     scrolloff: number;
     /** Show long lines over several rows instead of scrolling sideways. */
     wrap: boolean;
+    /** Show the lines git removed under the lines that replaced them, on a
+     * red background. */
+    showdeleted: boolean;
 }
 
 export function defaultOptions(): Options {
@@ -63,6 +66,7 @@ export function defaultOptions(): Options {
         shiftwidth: 4,
         scrolloff: 3,
         wrap: false,
+        showdeleted: false,
     };
 }
 
@@ -125,6 +129,10 @@ export class Editor {
 
     scrollTop = 0;
     scrollLeft = 0;
+    /** Extra screen rows above a line from display-only features (the lines
+     * git removed, when they're shown). The UI sets this using the current
+     * top of the view, so scrolling keeps the caret with its text. */
+    extraRowsAbove?: (line: number) => number;
     /** Where the cursor was when the mouse wheel last scrolled the view away
      * from it. The view stays there until the cursor moves. */
     private wheeledFrom: { buffer: Buffer; cursor: Pos } | undefined;
@@ -452,16 +460,20 @@ export class Editor {
         const so = this.scrolloff();
         const line = this.cursor.line;
         const last = this.buffer.lastLine();
+        // Display-only lines above the cursor take rows from the view too.
+        const extra = (): number => this.extraRowsAbove?.(line) ?? 0;
         if (line < this.scrollTop + so) this.scrollTop = Math.max(line - so, 0);
         if (this.options.wrap) {
             // Scroll down until the cursor's line (and `so` lines after it)
             // fit; a line takes at least one row, so none earlier than this
             // could.
             const bottom = Math.min(line + so, last);
-            this.scrollTop = Math.max(this.scrollTop, bottom - rows + 1);
-            while (this.scrollTop < line && this.rowsBetween(this.scrollTop, bottom) > rows) this.scrollTop++;
-        } else if (line + so >= this.scrollTop + rows) {
-            this.scrollTop = line + so + 1 - rows;
+            this.scrollTop = Math.min(Math.max(this.scrollTop, bottom - rows + 1), line);
+            while (this.scrollTop < line && this.rowsBetween(this.scrollTop, bottom) + extra() > rows) this.scrollTop++;
+        } else if (line + so + extra() >= this.scrollTop + rows) {
+            // Never scroll past the cursor: the deleted rows pushing it down
+            // are only drawn while their line is still in the view.
+            this.scrollTop = Math.min(line + so + extra() + 1 - rows, line);
         }
         this.scrollTop = Math.min(this.scrollTop, last);
 

@@ -405,6 +405,10 @@ test('ex set options', () => {
     ed.handleKeys(parseKeys(':set nu! context<CR>'));
     assert.ok(ed.options.number);
     assert.ok(ed.options.context);
+    ed.handleKeys(parseKeys(':set showdeleted<CR>'));
+    assert.ok(ed.options.showdeleted);
+    ed.handleKeys(parseKeys(':set noshowdeleted<CR>'));
+    assert.ok(!ed.options.showdeleted);
     ed.handleKeys(parseKeys(':set bogus<CR>'));
     assert.ok(ed.message!.error);
 });

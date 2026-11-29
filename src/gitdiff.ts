@@ -105,10 +105,34 @@ function walkBack(trace: readonly Int32Array[], last: number, n: number, m: numb
     }
 }
 
+/** The lines git has that `current` no longer has, keyed by the line in
+ * `current` they are shown under: the last of the lines that replaced them,
+ * or the line above a deletion with no replacements (`-1` at the very start
+ * of the file). */
+export function deletedLines(
+    base: readonly string[],
+    current: readonly string[],
+    hunks: readonly Hunk[] = diffLines(base, current),
+): Map<number, string[]> {
+    const out = new Map<number, string[]>();
+    for (const [aStart, aEnd, bStart, bEnd] of hunks) {
+        if (aStart === aEnd) continue;
+        const at = bEnd > bStart ? bEnd - 1 : bStart - 1;
+        const lines = out.get(at) ?? [];
+        for (let i = aStart; i < aEnd; i++) lines.push(base[i]);
+        out.set(at, lines);
+    }
+    return out;
+}
+
 /** How each line of `current` differs from `base` (undefined: it doesn't). */
-export function lineChanges(base: readonly string[], current: readonly string[]): (LineChange | undefined)[] {
+export function lineChanges(
+    base: readonly string[],
+    current: readonly string[],
+    hunks: readonly Hunk[] = diffLines(base, current),
+): (LineChange | undefined)[] {
     const out: (LineChange | undefined)[] = new Array(current.length).fill(undefined);
-    for (const [aStart, aEnd, bStart, bEnd] of diffLines(base, current)) {
+    for (const [aStart, aEnd, bStart, bEnd] of hunks) {
         const removed = aEnd - aStart;
         if (bEnd === bStart) {
             if (bStart > 0) out[bStart - 1] = 'Deleted';
@@ -153,10 +177,17 @@ export function readBase(file: string): string[] | undefined {
     return git(['check-ignore', '-q', '--', name]).status === 1 ? [] : undefined;
 }
 
+/** The diff of a buffer against git's copy: its line marks and the original
+ * lines removed by each hunk. */
+interface Diff {
+    changes: (LineChange | undefined)[];
+    deleted: Map<number, string[]>;
+}
+
 /** The changes in each buffer, kept until the buffer or git's copy changes. */
 export class GitDiff {
     private bases = new Map<string, { at: number; lines: string[] | undefined }>();
-    private changes = new WeakMap<Source, { version: number; base: string[]; out: (LineChange | undefined)[] }>();
+    private changes = new WeakMap<Source, { version: number; base: string[]; diff: Diff }>();
 
     constructor(private readonly read: (file: string) => string[] | undefined = readBase) { }
 
@@ -168,6 +199,17 @@ export class GitDiff {
     /** How each line of the buffer for `file` differs from git's copy, or
      * undefined when git has no say. */
     lineChanges(file: string | undefined, buffer: Source): readonly (LineChange | undefined)[] | undefined {
+        return this.diff(file, buffer)?.changes;
+    }
+
+    /** The original lines removed from git's copy, keyed by the buffer line
+     * they are shown under (`-1` for the very start), or undefined when git
+     * has no say. */
+    deletedLines(file: string | undefined, buffer: Source): ReadonlyMap<number, readonly string[]> | undefined {
+        return this.diff(file, buffer)?.deleted;
+    }
+
+    private diff(file: string | undefined, buffer: Source): Diff | undefined {
         if (file === undefined) return undefined;
         const p = path.resolve(file);
         const now = Date.now();
@@ -182,11 +224,12 @@ export class GitDiff {
         }
         if (!base.lines) return undefined;
         const cached = this.changes.get(buffer);
-        if (cached && cached.version === buffer.version() && cached.base === base.lines) return cached.out;
+        if (cached && cached.version === buffer.version() && cached.base === base.lines) return cached.diff;
         const current: string[] = [];
         for (let i = 0; i < buffer.lineCount(); i++) current.push(buffer.lineString(i));
-        const out = lineChanges(base.lines, current);
-        this.changes.set(buffer, { version: buffer.version(), base: base.lines, out });
-        return out;
+        const hunks = diffLines(base.lines, current);
+        const diff = { changes: lineChanges(base.lines, current, hunks), deleted: deletedLines(base.lines, current, hunks) };
+        this.changes.set(buffer, { version: buffer.version(), base: base.lines, diff });
+        return diff;
     }
 }

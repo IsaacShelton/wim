@@ -35,6 +35,9 @@ export type Command =
     | 'ToggleMarkdownView'
     /** Long lines wrapping onto several rows, or scrolling sideways. */
     | 'ToggleWrap'
+    /** Show the deleted lines of a git diff below the lines that replaced
+     * them, with a red background. */
+    | 'ToggleDeletedLines'
     /** `gf`: follow the Markdown link under the cursor, or else open the
      * file whose name is under it, as in Vim. */
     | 'FollowLink'
@@ -174,6 +177,7 @@ export class Keymap {
             [N, '<leader>th', command('ToggleTheme')],
             [N, '<leader>m', command('ToggleMarkdownView')],
             [N, '<leader>tw', command('ToggleWrap')],
+            [N, '<leader>td', command('ToggleDeletedLines')],
             // The project menu: folders and Wim's settings.
             [N, '<leader>k', command('ProjectMenu')],
             // Following links in Markdown, as obsidian.nvim maps them.
