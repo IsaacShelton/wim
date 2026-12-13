@@ -34,11 +34,21 @@ export interface WindowHandle {
     activate(): void;
     /** Open another Wim window, as a new Wim process. */
     newWindow(): void;
+    /** Close this window and open it again as a new Wim process, picking up a
+     * newer Wim. `project` is the folder to reopen (undefined when no project
+     * is open) and `file` the editor's file, if any. Resolves false when the
+     * window couldn't start the new Wim (an older native app doesn't know
+     * how), so this one can stay open. */
+    reopen(project?: string, file?: string): Promise<boolean>;
     close(): void;
 }
 
 const WIDTH = 1000;
 const HEIGHT = 720;
+/** How long the native app may take to start another instance of itself and
+ * say so. An app too old to know `reopen` never answers, so this one stays
+ * open rather than closing for nothing. */
+const REOPEN_TIMEOUT = 2000;
 
 export function openWindow(url: string, kind: WindowKind): WindowHandle {
     if (kind === 'none') return untracked('none');
@@ -63,7 +73,8 @@ function untracked(kind: 'browser' | 'none'): WindowHandle {
         onCloseRequest: () => { },
         setTitle: () => { },
         activate: () => { },
-        newWindow: () => startWim(kind),
+        newWindow: () => void startWim(kind),
+        reopen: (project, file) => startWim(kind, project, file),
         close: () => { },
     };
 }
@@ -89,7 +100,8 @@ function childHandle(kind: 'webkit' | 'chromium', child: ChildProcess, cleanup =
         onCloseRequest: () => { },
         setTitle: () => { },
         activate: () => { },
-        newWindow: () => startWim(kind),
+        newWindow: () => void startWim(kind),
+        reopen: (project, file) => startWim(kind, project, file),
         close: () => {
             if (!exited) child.kill();
         },
@@ -97,18 +109,36 @@ function childHandle(kind: 'webkit' | 'chromium', child: ChildProcess, cleanup =
 }
 
 /** Start another Wim, in the same folder, which opens its own window. Wim
- * runs detached, so it outlives the one that started it. (The native app,
- * when that is what is showing Wim, starts another instance of itself
- * instead; see `openHost`.) */
-function startWim(kind: Exclude<WindowKind, 'auto' | 'host'>): void {
-    spawn(process.execPath, [process.argv[1], `--window=${kind}`], {
-        cwd: process.cwd(),
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: true,
-    })
-        .on('error', (e) => process.stderr.write(`wim: could not open a new window: ${e.message}\n`))
-        .unref();
+ * runs detached, so it outlives the one that started it. `project` is the
+ * folder to open as the project (undefined: no project, so the dashboard) and
+ * `file` the file to open in it. Resolves false if it couldn't start. (The
+ * native app, when that is what is showing Wim, starts another instance of
+ * itself instead; see `openHost`.) */
+function startWim(kind: Exclude<WindowKind, 'auto' | 'host'>, project?: string, file?: string): Promise<boolean> {
+    const args = [process.argv[1], `--window=${kind}`];
+    if (file !== undefined) args.push(`--file=${file}`);
+    // `--` keeps a folder that starts with a dash from being read as an
+    // option.
+    if (project !== undefined) args.push('--', project);
+    return new Promise((resolve) => {
+        try {
+            spawn(process.execPath, args, {
+                cwd: process.cwd(),
+                detached: true,
+                stdio: 'ignore',
+                windowsHide: true,
+            })
+                .on('spawn', () => resolve(true))
+                .on('error', (e) => {
+                    process.stderr.write(`wim: could not open a new window: ${e.message}\n`);
+                    resolve(false);
+                })
+                .unref();
+        } catch (e) {
+            process.stderr.write(`wim: could not open a new window: ${(e as Error).message}\n`);
+            resolve(false);
+        }
+    });
 }
 
 // ----- The native app's window -------------------------------------------------------
@@ -121,6 +151,7 @@ function startWim(kind: Exclude<WindowKind, 'auto' | 'host'>): void {
 function openHost(url: string): WindowHandle {
     const exitCallbacks: (() => void)[] = [];
     const closeCallbacks: (() => void)[] = [];
+    const reopenCallbacks: ((started: boolean) => void)[] = [];
     let title = '';
     const tell = (msg: object): void => {
         process.stdout.write(JSON.stringify(msg) + '\n');
@@ -136,6 +167,8 @@ function openHost(url: string): WindowHandle {
             return;
         }
         if (msg.t === 'close') for (const cb of closeCallbacks) cb();
+        // The app started another instance of itself; this one can quit.
+        else if (msg.t === 'reopened') for (const cb of reopenCallbacks.splice(0)) cb(true);
     });
     input.on('close', () => {
         for (const cb of exitCallbacks) cb();
@@ -154,6 +187,21 @@ function openHost(url: string): WindowHandle {
         activate: () => tell({ t: 'activate' }),
         // The app starts another instance of itself, and its window.
         newWindow: () => tell({ t: 'newWindow' }),
+        // The same, with the project and file this one is showing, so the new
+        // window opens there. The app answers `reopened` once the new
+        // instance is started.
+        reopen: (project, file) =>
+            new Promise<boolean>((resolve) => {
+                const callback = (started: boolean): void => {
+                    clearTimeout(timer);
+                    const i = reopenCallbacks.indexOf(callback);
+                    if (i !== -1) reopenCallbacks.splice(i, 1);
+                    resolve(started);
+                };
+                const timer = setTimeout(() => callback(false), REOPEN_TIMEOUT);
+                reopenCallbacks.push(callback);
+                tell({ t: 'reopen', path: project, file });
+            }),
         // Wim exits right after, which ends stdout and tells the app to quit.
         close: () => { },
     };

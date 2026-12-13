@@ -17,6 +17,8 @@ Options:
                  (an Edge/Chrome app window), browser (the default browser),
                  none (print the address to open yourself), or host (for
                  Wim's native app, which shows the window itself)
+  --file=FILE    Open FILE, keeping the directory argument (or the current
+                 folder) as the project
   -h, --help     Show this help
 `;
 
@@ -24,7 +26,8 @@ Options:
  * exits, when the window's own process can't be watched. */
 const RECONNECT_GRACE = 5000;
 
-function parseArgs(argv: string[]): { path?: string; window: WindowKind } {
+function parseArgs(argv: string[]): { path?: string; file?: string; window: WindowKind } {
+    let path: string | undefined;
     let file: string | undefined;
     let window: WindowKind = 'auto';
     let options = true;
@@ -38,15 +41,19 @@ function parseArgs(argv: string[]): { path?: string; window: WindowKind } {
             const kind = arg.slice('--window='.length);
             if (!['auto', 'webkit', 'chromium', 'browser', 'host', 'none'].includes(kind)) usageError(`unknown window kind: ${kind}`);
             window = kind as WindowKind;
+        } else if (options && arg.startsWith('--file=')) {
+            const name = arg.slice('--file='.length);
+            if (name === '') usageError('--file needs a file');
+            file = name;
         } else if (options && arg.startsWith('-') && arg !== '-') {
             usageError(`unknown option: ${arg}`);
-        } else if (file === undefined) {
-            file = arg;
+        } else if (path === undefined) {
+            path = arg;
         } else {
             usageError('only one file can be opened at startup (use :e for more)');
         }
     }
-    return { path: file, window };
+    return { path, file, window };
 }
 
 function usageError(message: string): never {
@@ -66,6 +73,7 @@ export async function main(argv: string[]): Promise<void> {
     let window: WindowHandle | undefined;
     let exitTimer: NodeJS.Timeout | undefined;
     let shuttingDown = false;
+    let reopening = false;
 
     const shutdown = (): void => {
         if (shuttingDown) return;
@@ -79,8 +87,26 @@ export async function main(argv: string[]): Promise<void> {
         }, 100);
     };
 
+    /** Start a new Wim with the window, then quit this one. An older native
+     * app can't start one, so in that case this one stays open and says so. */
+    const reopenWindow = async (project: string | undefined, file: string | undefined): Promise<void> => {
+        if (reopening) return;
+        reopening = true;
+        const started = (await window?.reopen(project, file)) ?? false;
+        if (!started) {
+            reopening = false;
+            app.editor.setError('Could not reopen the window; update the native app, or restart Wim');
+            app.render();
+            return;
+        }
+        // Take the normal quit path, which disposes everything first.
+        app.editor.quitRequested = true;
+        app.render();
+    };
+
     const app = new WimApp({
         path: args.path,
+        file: args.file,
         icons: fontPath !== undefined,
         config,
         configWarnings: warnings,
@@ -92,6 +118,9 @@ export async function main(argv: string[]): Promise<void> {
         onAudio: (cmd) => send(client, { t: 'audio', cmd }),
         onQuit: shutdown,
         onNewWindow: () => window?.newWindow(),
+        // Start the new process before shutting this one down, so a newer Wim
+        // takes over the window.
+        onReopenWindow: (project, file) => void reopenWindow(project, file),
     });
 
     /** Handle a message from the window, keeping the editor (and any

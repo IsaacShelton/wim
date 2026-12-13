@@ -563,12 +563,14 @@ the absolute number on the cursor line), `ignorecase`, `smartcase`, `hlsearch`,
 `editor.yankClipboard` is off. Each supports the `no`, `!` and `?` forms.
 
 **Desktop additions:** click to place the cursor, drag to select, Cmd+C / Cmd+X copy or cut the
-selection, Cmd+V pastes, Cmd+S saves, Cmd+N opens another Wim window, Cmd+L shows the agents panel,
-Cmd+J the terminal, Cmd+T a new terminal tab (Cmd+] / Cmd+[ move between them), Cmd+= / Cmd+- /
-Cmd+0 zoom, Cmd+W / Cmd+Q close. On Windows
-and Linux these are Ctrl+Shift+C, Ctrl+Shift+V and so on, since Ctrl alone belongs to Vim. Closing
-the macOS window with unsaved changes shows a warning first; closing again discards the changes. In
-an Edge or Chrome window, the browser asks before closing with unsaved changes instead.
+selection, Cmd+V pastes, Cmd+S saves, Cmd+N opens another Wim window, Cmd+Shift+R closes this one
+and opens it again in the same project, with the same file (picking up a newer Wim), Cmd+L shows the
+agents panel, Cmd+J the terminal, Cmd+T a new terminal tab (Cmd+] / Cmd+[ move between them),
+Cmd+= / Cmd+- / Cmd+0 zoom, Cmd+W / Cmd+Q close. On Windows and Linux these are Ctrl+Shift+C,
+Ctrl+Shift+V and so on, since Ctrl alone belongs to Vim. Ctrl+Shift+N and Ctrl+Shift+R work on every
+platform. Closing the macOS window with unsaved changes shows a warning first; closing again discards
+the changes. In an Edge or Chrome window, the browser asks before closing with unsaved changes
+instead.
 
 **Right-click menu:** right-clicking opens a menu for what is under the pointer: Cut, Copy, Paste,
 Select All, Context at Top and Wrap Lines in the editor (Cut and Copy work on a Visual selection, and Paste in Normal

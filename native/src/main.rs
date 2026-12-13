@@ -52,6 +52,13 @@ enum FromEditor {
     Activate,
     #[serde(rename = "newWindow")]
     NewWindow,
+    /// Reopen this window: start another instance of the app for `path` (the
+    /// project folder, if one is open) with `file` (the editor's file, if
+    /// any), and let this one quit.
+    Reopen {
+        path: Option<String>,
+        file: Option<String>,
+    },
 }
 
 /// The running editor, as far as the window needs it.
@@ -65,11 +72,19 @@ impl Editor {
     /// Ask Node to close, as the close button does. False if Node isn't
     /// running, so there is nothing to ask.
     fn request_close(&self) -> bool {
+        self.tell(b"{\"t\":\"close\"}\n")
+    }
+
+    /// Tell Node that another instance of the app has started for it to hand
+    /// over to, so it can quit. False if Node isn't running.
+    fn tell_reopened(&self) -> bool {
+        self.tell(b"{\"t\":\"reopened\"}\n")
+    }
+
+    /// Write a line to Node's stdin. False if Node isn't running.
+    fn tell(&self, line: &[u8]) -> bool {
         match self.stdin.lock().unwrap().as_mut() {
-            Some(stdin) => stdin
-                .write_all(b"{\"t\":\"close\"}\n")
-                .and_then(|()| stdin.flush())
-                .is_ok(),
+            Some(stdin) => stdin.write_all(line).and_then(|()| stdin.flush()).is_ok(),
             None => false,
         }
     }
@@ -231,7 +246,27 @@ fn run_editor(app: Receiver<AppHandle>, editor: Arc<Editor>, args: Vec<OsString>
             FromEditor::Activate => {
                 let _ = window.set_focus();
             }
-            FromEditor::NewWindow => launch_new_window(),
+            FromEditor::NewWindow => {
+                launch_new_window(&[]);
+            }
+            FromEditor::Reopen { path, file } => {
+                // The arguments for the new app: the project folder, then the
+                // file to open in it, as `wim --file=FILE DIR` takes them.
+                let mut reopen = Vec::new();
+                if let Some(file) = file {
+                    reopen.push(OsString::from(format!("--file={file}")));
+                }
+                if let Some(path) = path {
+                    // `--` keeps a folder that starts with a dash an argument.
+                    reopen.push(OsString::from("--"));
+                    reopen.push(OsString::from(path));
+                }
+                // Only let Node quit once the new instance is on its way, so
+                // a failed handover leaves this window up.
+                if launch_new_window(&reopen) {
+                    editor.tell_reopened();
+                }
+            }
         }
     }
 
@@ -262,16 +297,18 @@ fn run_editor(app: Receiver<AppHandle>, editor: Arc<Editor>, args: Vec<OsString>
 /// Start another instance of the app, which opens its own window and runs its
 /// own editor. Started from the terminal, it inherits the folder to start in;
 /// from the Finder or Dock, it starts in the home directory, as the first one
-/// did.
-fn launch_new_window() {
+/// did. `args` follows the window: a reopened one says which project and file
+/// to open; a new one passes none. Returns whether it started. */
+fn launch_new_window(args: &[OsString]) -> bool {
     let exe = match env::current_exe() {
         Ok(exe) => exe,
         Err(e) => {
             eprintln!("wim: could not find the app to open a new window: {e}");
-            return;
+            return false;
         }
     };
     let mut command = Command::new(exe);
+    command.args(args);
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -284,7 +321,9 @@ fn launch_new_window() {
     }
     if let Err(e) = command.spawn() {
         eprintln!("wim: could not open a new window: {e}");
+        return false;
     }
+    true
 }
 
 /// Show why Wim couldn't start in the window, which then stays until it's

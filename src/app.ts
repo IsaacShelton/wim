@@ -167,8 +167,11 @@ interface Flash {
 }
 
 export interface AppOptions {
-    /** The file to open, if any. */
+    /** The file or folder to open, if any. */
     path?: string;
+    /** A file to open in `path`'s folder, which stays the project folder
+     * (used to reopen a window where it was). */
+    file?: string;
     /** Whether a Nerd Font is available, so file icons can be drawn. */
     icons: boolean;
     clipboard?: Clipboard;
@@ -193,6 +196,12 @@ export interface AppOptions {
     onQuit: () => void;
     /** Called when another Wim window should open (Cmd+N). */
     onNewWindow?: () => void;
+    /** Called when this window should close and open again, picking up a
+     * newer Wim (Cmd+Shift+R). `project` is the folder to reopen (undefined
+     * when no project is open), and `file` the file the editor is showing, if
+     * any. The window may refuse, as an older native app does; then the
+     * editor stays as it is. */
+    onReopenWindow?: (project: string | undefined, file: string | undefined) => void;
     /** Opens a web link from a Markdown file (by default, in the default
      * browser). */
     openUrl?: (url: string) => void;
@@ -256,6 +265,8 @@ export class WimApp {
     private scrollRemainder = 0;
     private sideRemainder = 0;
     private closeWarned = false;
+    /** The same, for Cmd+Shift+R. */
+    private reopenWarned = false;
     private metrics: Metrics = { width: 1000, height: 720, charW: 9, lineH: 23 };
     /** A press that may become a drag: in the text area, or on the sound
      * player's scrubber or volume bar (`control`). */
@@ -377,6 +388,9 @@ export class WimApp {
                 // A new file in a directory that doesn't exist yet: stay put.
             }
         }
+        // `--file=FILE` with a folder as the argument opens the file while
+        // the folder stays the project, as reopening a window does.
+        if (opts.file !== undefined) file = path.resolve(opts.file);
         this.editor = new Editor(this.clipboard);
         this.editor.options.wrap = this.config.editor.wrap;
         this.editor.options.context = this.config.editor.context;
@@ -421,7 +435,8 @@ export class WimApp {
         // `wim .` starts with the tree open and focused.
         if (openedDir) {
             this.treeVisible = true;
-            this.focus = 'Tree';
+            // A file reopened with the project leaves the editor in front.
+            this.focus = opts.file === undefined ? 'Tree' : 'Editor';
         }
         const backends: AgentBackend[] = opts.agents === undefined ? [] : Array.isArray(opts.agents) ? [...opts.agents] : [opts.agents];
         if (opts.agents === undefined) {
@@ -506,12 +521,18 @@ export class WimApp {
         this.render();
     }
 
-    private command(name: 'save' | 'selectAll' | 'copy' | 'cut' | 'paste' | 'agents' | 'terminal' | 'terminalNew' | 'terminalClose' | 'terminalNext' | 'terminalPrev' | 'newWindow'): void {
+    private command(name: 'save' | 'selectAll' | 'copy' | 'cut' | 'paste' | 'agents' | 'terminal' | 'terminalNew' | 'terminalClose' | 'terminalNext' | 'terminalPrev' | 'newWindow' | 'reopenWindow'): void {
         this.closeWarned = false;
         if (name === 'newWindow') {
             this.opts.onNewWindow?.();
             return;
         }
+        if (name === 'reopenWindow') {
+            // `reopenWarned` stays, so pressing it again discards the changes.
+            this.requestReopen();
+            return;
+        }
+        this.reopenWarned = false;
         if (this.dashboardState) {
             if (name === 'paste') {
                 const text = this.clipboard.getText();
@@ -641,6 +662,7 @@ export class WimApp {
 
     private key(key: KeyInput, raw = key): void {
         this.closeWarned = false;
+        this.reopenWarned = false;
         // The dashboard and the project menu keep the keyboard while asking
         // whether to remove a project, so their y/n answer is taken here,
         // before either uses the key for itself.
@@ -2652,6 +2674,21 @@ export class WimApp {
             return;
         }
         this.editor.quitRequested = true;
+    }
+
+    /** Cmd+Shift+R: close this window and open it again, in the same project,
+     * picking up a newer Wim. The first request with unsaved changes only
+     * warns, as closing does. */
+    private requestReopen(): void {
+        const buffer = this.editor.firstModifiedBuffer();
+        if (!this.reopenWarned && buffer) {
+            this.reopenWarned = true;
+            this.editor.setError(
+                `E37: No write since last change in "${buffer.name}" (reopen again to discard, or :wa to save)`,
+            );
+            return;
+        }
+        this.opts.onReopenWindow?.(this.projectOpen ? currentDir() : undefined, this.editor.filePath);
     }
 
     /** Start a flash for a new yank; returns whether one is still showing. */

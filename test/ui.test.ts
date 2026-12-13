@@ -333,6 +333,67 @@ test('Cmd+N opens a new window, from the dashboard too', () => {
     assert.equal(opened, 1);
 });
 
+test('Cmd+Shift+R reopens the window, warning once about unsaved changes', () => {
+    let reopened = 0;
+    const h = harness(undefined, [], { onReopenWindow: () => reopened++ });
+    h.type('ix<Esc>');
+    h.send({ t: 'command', name: 'reopenWindow' });
+    assert.equal(reopened, 0);
+    assert.match(h.text(), /E37/);
+    h.send({ t: 'command', name: 'reopenWindow' });
+    assert.equal(reopened, 1);
+});
+
+test('Cmd+Shift+R reopens a clean window right away', () => {
+    let reopened = 0;
+    const h = harness(undefined, [], { onReopenWindow: () => reopened++ });
+    h.send({ t: 'command', name: 'reopenWindow' });
+    assert.equal(reopened, 1);
+});
+
+test('reopening passes the project folder and the file being edited', () => {
+    const dir = tempDir('reopen');
+    const sub = path.join(dir, 'src');
+    fs.mkdirSync(sub);
+    const file = path.join(sub, 'a.txt');
+    fs.writeFileSync(file, '');
+    const cwd = process.cwd();
+    let target: { project?: string; file?: string } | undefined;
+    try {
+        process.chdir(dir);
+        const h = harness(dir, [], {
+            file,
+            onReopenWindow: (project, open) => {
+                target = { project, file: open };
+            },
+        });
+        h.send({ t: 'command', name: 'reopenWindow' });
+    } finally {
+        process.chdir(cwd);
+        fs.rmSync(dir, { recursive: true });
+    }
+    // The project stays `dir`, not the file's `src`.
+    assert.deepEqual(target, { project: dir, file });
+});
+
+test('a file opens without taking its folder as the project', () => {
+    const dir = tempDir('project');
+    const sub = path.join(dir, 'src');
+    fs.mkdirSync(sub);
+    const file = path.join(sub, 'a.ts');
+    fs.writeFileSync(file, '');
+    const cwd = process.cwd();
+    try {
+        process.chdir(dir);
+        const h = harness(dir, [], { file });
+        assert.equal(h.app.editor.filePath, file);
+        assert.equal(fs.realpathSync.native(process.cwd()), dir);
+    } finally {
+        process.chdir(cwd);
+        fs.rmSync(dir, { recursive: true });
+    }
+});
+
 test('malformed keys from the window are ignored', () => {
     const h = harness();
     h.send({ t: 'key', key: 'NotAKey', ctrl: false, alt: false });

@@ -11,10 +11,11 @@ export type ClientMessage =
      * shows or hides the Claude Code panel, `terminal` (Cmd+J) the shell,
      * `terminalNew` (Cmd+T) adds a shell tab, and `terminalNext`/`Prev`
      * (Cmd+] / Cmd+[) move between them. `newWindow` (Cmd+N) opens another
-     * Wim window. */
+     * Wim window, and `reopenWindow` (Cmd+Shift+R) closes this one and opens
+     * it again in the same project, to pick up a newer Wim. */
     | {
           t: 'command';
-          name: 'save' | 'selectAll' | 'copy' | 'cut' | 'paste' | 'agents' | 'terminal' | 'terminalNew' | 'terminalClose' | 'terminalNext' | 'terminalPrev' | 'newWindow';
+          name: 'save' | 'selectAll' | 'copy' | 'cut' | 'paste' | 'agents' | 'terminal' | 'terminalNew' | 'terminalClose' | 'terminalNext' | 'terminalPrev' | 'newWindow' | 'reopenWindow';
       }
     /** The right button went down at a point (the window's context menu
      * event). */
