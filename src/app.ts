@@ -426,8 +426,8 @@ export class WimApp {
         // `:q` closes a window while there are others.
         this.editor.closeWindow = () => this.closeWindow();
         const lspWrite = this.editor.onWrite;
-        this.editor.onWrite = (p) => {
-            lspWrite?.(p);
+        this.editor.onWrite = (p, format) => {
+            lspWrite?.(p, format);
             this.gitChanged();
         };
         if (dirError !== undefined) this.editor.setError(dirError);

@@ -207,8 +207,9 @@ export class Editor {
     image: ImageInfo | undefined;
     /** Set when the active buffer is a sound, which can't be changed. */
     audio: AudioInfo | undefined;
-    /** Called after a buffer is written to `path`. */
-    onWrite: ((path: string) => void) | undefined;
+    /** Called after a buffer is written to `path`, with whether the write
+     * should be formatted (as `:w` does; `:W` writes without formatting). */
+    onWrite: ((path: string, format: boolean) => void) | undefined;
     /** Closes the active split window, unless it is the only one (returning
      * false); `:q` closes a window before a buffer. */
     closeWindow: (() => boolean) | undefined;

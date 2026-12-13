@@ -140,6 +140,7 @@ export class Keymap {
             [N, 'ˇ', keys('mT')],
             // Writing and quitting.
             [N, '<leader>;', keys(':w<CR>')],
+            [N, '<leader>W', keys(':W<CR>')],
             [N, '<leader>:', keys(':wqa<CR>')],
             [N, '<leader>o', keys(':w<CR>')],
             [N, "<leader>'", keys(':w<CR>')],

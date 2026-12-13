@@ -524,6 +524,24 @@ test('saving formats the file and writes it again', async () => {
     }
 });
 
+test(':W saves without formatting', async () => {
+    const h = lspHarness('fn main() {\n}\n');
+    try {
+        await h.until('the server', () => h.app.lsp.info().includes('running'));
+        h.type('Golet x = 1;   <Esc>');
+        h.type(':W<CR>');
+        const raw = 'fn main() {\n}\nlet x = 1;   \n';
+        await h.until('the raw file', () => fs.readFileSync(h.file, 'utf8') === raw);
+        // `:w` would have asked the server to remove the trailing spaces by
+        // now.
+        await new Promise((r) => setTimeout(r, 100));
+        assert.equal(fs.readFileSync(h.file, 'utf8'), raw);
+        assert.equal(h.app.editor.isModified(), false);
+    } finally {
+        h.done();
+    }
+});
+
 test('every way a server failed to start is reported', async () => {
     const dir = tempDir('badls');
     const file = path.join(dir, 'x.rs');

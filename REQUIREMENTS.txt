@@ -183,6 +183,8 @@ made where a request was open to interpretation.
      jump between.
      Decided: formatting on save happens after the write: the formatted
      text is written again if the buffer hasn't changed meanwhile.
+     Decided: `:W` (and `,W`) writes without formatting, for when the
+     server's formatting is not wanted; `:w` keeps formatting on save.
      Decided: `<C-Space>` with no completion menu open asks for
      completions.
 

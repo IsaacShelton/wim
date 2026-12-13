@@ -990,6 +990,11 @@ test('leader mappings', () => {
         rhs: { t: 'Keys', keys: parseKeys(':w<CR>') },
         ambiguous: false,
     });
+    assert.deepEqual(map.lookup('Normal', parseKeys(',W'), false), {
+        t: 'Exact',
+        rhs: { t: 'Keys', keys: parseKeys(':W<CR>') },
+        ambiguous: false,
+    });
     assert.deepEqual(map.lookup('Normal', parseKeys(',y'), false), { t: 'None' });
     assert.deepEqual(map.lookup('Insert', parseKeys(',;'), false), { t: 'None' });
     assert.equal(map.lookup('Normal', parseKeys(',k'), false).t, 'Exact', 'the project menu is not ambiguous');

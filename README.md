@@ -309,7 +309,7 @@ the same project share one server.
   least 120 columns wide.
 - **Formatting:** files are formatted by their server when written (conform.nvim's
   `format_on_save` with `lsp_fallback`), then written again. `:LspFormatOnSave off` turns this
-  off for the session.
+  off for the session; `:W` (or `,W`) writes without formatting just this once.
 - Other uses of the symbol under the cursor are highlighted once the cursor rests (250 ms).
 - Edits to files that aren't open (from a rename, say) go into background buffers, left
   unsaved; `:wa` saves them.
@@ -526,6 +526,7 @@ Normal-mode mappings don't apply in the middle of a command, so `f,` still finds
 | Ctrl+y | Normal | Forward in the jump list (`<C-i>`, which is Tab in a terminal) |
 | `,w` `,b` `,e` `,ge` | Normal, Visual, after an operator | Like `w`, `b`, `e`, `ge` for subwords (nvim-spider): camelCase humps, snake_case parts and digit runs; single punctuation is skipped |
 | `,;` `,o` `,'` | Normal | `:w` |
+| `,W` | Normal | `:W` (write without formatting) |
 | `,:` | Normal | `:wqa` |
 | `,v` / `,V` | Normal | `:q` / `:q!` |
 | `,x` / `,X` / `,K` | Normal | Close this buffer / all buffers / all other buffers |
@@ -565,7 +566,8 @@ out, as is the `=` re-indent step of the line-moving
 mappings. (Rust auto-import is Wim's own: `,h` imports the symbol under the
 cursor, `,m` imports every missing symbol in the file.)
 
-**Ex commands:** `:w [file]`, `:q[!]`, `:wq`, `:x`, `ZZ`, `ZQ`, `:e[!] [file]` (Tab completes paths),
+**Ex commands:** `:w [file]` (formatting as configured), `:W [file]` (the same, without
+formatting), `:q[!]`, `:wq`, `:x`, `ZZ`, `ZQ`, `:e[!] [file]` (Tab completes paths),
 `:[range]s/pat/rep/[gie]` (`\1` and `&` in the replacement), `:d`, `:y`, `:m`, `:t`, `:>`, `:<`,
 `:j`, `:sort[!] [iu]`, `:noh`, `:reg`, `:pwd`, `:cd`, `:{N}`, `:undo`, `:redo`.
 Ranges: `%`, `.`, `$`, `N`, `'<,'>`, `'a`, `+N`/`-N` offsets. Buffers: `:%bd` closes all,

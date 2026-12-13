@@ -60,8 +60,8 @@ export class LspManager {
     private readonly docs = new Map<string, Doc>();
     /** By file path. */
     private readonly diagnostics = new Map<string, FileDiagnostics>();
-    /** Files written since the last sync. */
-    private readonly saved = new Set<string>();
+    /** Files written since the last sync, and whether to format them. */
+    private readonly saved = new Map<string, boolean>();
     /** Semantic token spans by file, then by line, with the line's text they
      * are for. */
     private readonly semantic = new Map<string, Map<number, { text: string; spans: Span[] }>>();
@@ -78,8 +78,8 @@ export class LspManager {
         private readonly specs: readonly ServerSpec[],
         private readonly host: LspHost,
     ) {
-        ed.onWrite = (p) => {
-            this.saved.add(p);
+        ed.onWrite = (p, format) => {
+            this.saved.set(p, format);
         };
     }
 
@@ -196,10 +196,11 @@ export class LspManager {
                 this.scheduleSemantic(doc);
             }
             if (this.saved.has(file)) {
+                const format = this.saved.get(file)!;
                 this.saved.delete(file);
                 doc.client.didSave(doc.uri, st.buffer.toFileText());
                 if (this.formatWrites.has(file)) this.formatWrites.delete(file);
-                else if (this.formatOnSave) this.formatAfterSave(id, doc);
+                else if (format && this.formatOnSave) this.formatAfterSave(id, doc);
             }
         }
         this.saved.clear();

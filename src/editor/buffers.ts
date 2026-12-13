@@ -329,7 +329,7 @@ export function loadText(ed: Editor, text: string): void {
     ed.audio = undefined;
 }
 
-export function writeFile(ed: Editor, p: string | undefined): boolean {
+export function writeFile(ed: Editor, p: string | undefined, format = true): boolean {
     if (ed.image || ed.audio) {
         ed.setError(`E21: Can't write ${ed.image ? 'an image' : 'a sound'} buffer`);
         return false;
@@ -348,7 +348,7 @@ export function writeFile(ed: Editor, p: string | undefined): boolean {
     }
     if (ed.filePath === undefined) ed.filePath = target;
     if (ed.filePath === target) ed.savedVersion = ed.buffer.version();
-    ed.onWrite?.(target);
+    ed.onWrite?.(target, format);
     ed.setMessage(
         `"${displayName(target)}" ${ed.buffer.lineCount()}L, ${globalThis.Buffer.byteLength(text)}B written`,
     );
@@ -356,7 +356,7 @@ export function writeFile(ed: Editor, p: string | undefined): boolean {
 }
 
 /** Write buffer `id` to its file, whether or not it is active. */
-export function writeBuffer(ed: Editor, id: number): boolean {
+export function writeBuffer(ed: Editor, id: number, format = true): boolean {
     const st = bufferState(ed, id);
     if (st?.filePath === undefined) return false;
     try {
@@ -366,7 +366,7 @@ export function writeBuffer(ed: Editor, id: number): boolean {
         return false;
     }
     st.savedVersion = st.buffer.version();
-    ed.onWrite?.(st.filePath);
+    ed.onWrite?.(st.filePath, format);
     return true;
 }
 
@@ -383,7 +383,7 @@ export function writeAll(ed: Editor): boolean {
         try {
             fs.writeFileSync(slot.filePath, slot.buffer.toFileText());
             slot.savedVersion = slot.buffer.version();
-            ed.onWrite?.(slot.filePath);
+            ed.onWrite?.(slot.filePath, true);
         } catch (e) {
             ed.setError(`E212: Can't open file for writing: ${(e as Error).message}`);
             ok = false;

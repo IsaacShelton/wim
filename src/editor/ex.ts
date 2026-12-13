@@ -89,6 +89,11 @@ function exCommand(ed: Editor, input: string): void {
         case 'write':
             writeFile(ed, pathArg(args));
             return;
+        // Save without the language server's formatting.
+        case 'W':
+        case 'Write':
+            writeFile(ed, pathArg(args), false);
+            return;
         case 'wa':
         case 'wall':
             if (writeAll(ed)) ed.setMessage('All buffers written');
@@ -321,7 +326,7 @@ function exCommand(ed: Editor, input: string): void {
         case 'h':
         case 'help':
             ed.setMessage(
-                'Wim: :w :q[!] :wq :e file :ls :b N :bn :bp :bd :[range]s/pat/rep/[gi] :set opt :noh :sort :reg  Ctrl+n: file tree',
+                'Wim: :w :W (no format) :q[!] :wq :e file :ls :b N :bn :bp :bd :[range]s/pat/rep/[gi] :set opt :noh :sort :reg  Ctrl+n: file tree',
             );
             return;
         default:

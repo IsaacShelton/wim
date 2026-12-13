@@ -474,6 +474,21 @@ test('write and reload a file', () => {
     fs.rmSync(dir, { recursive: true });
 });
 
+test(':W writes without formatting', () => {
+    const dir = tempDir('write');
+    const file = path.join(dir, 't.txt');
+    const ed = new Editor(new MemoryClipboard());
+    ed.openFile(file);
+    ed.handleKeys(parseKeys('ihello<Esc>'));
+    const formats: boolean[] = [];
+    ed.onWrite = (_path, format) => formats.push(format);
+    ed.handleKeys(parseKeys(':w<CR>'));
+    ed.handleKeys(parseKeys('A!<Esc>:W<CR>'));
+    assert.deepEqual(formats, [true, false]);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'hello!\n');
+    fs.rmSync(dir, { recursive: true });
+});
+
 test('dot repeats twice', () => {
     check('|a\nb\nc\nd', 'dd..', '|d');
     check('|a\nb\nc\nd', 'dd.', '|c\nd');
