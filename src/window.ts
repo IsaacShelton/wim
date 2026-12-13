@@ -32,6 +32,8 @@ export interface WindowHandle {
     setTitle(title: string): void;
     /** Bring the window to the front, as after a file is dropped on it. */
     activate(): void;
+    /** Open another Wim window, as a new Wim process. */
+    newWindow(): void;
     close(): void;
 }
 
@@ -61,6 +63,7 @@ function untracked(kind: 'browser' | 'none'): WindowHandle {
         onCloseRequest: () => { },
         setTitle: () => { },
         activate: () => { },
+        newWindow: () => startWim(kind),
         close: () => { },
     };
 }
@@ -86,10 +89,26 @@ function childHandle(kind: 'webkit' | 'chromium', child: ChildProcess, cleanup =
         onCloseRequest: () => { },
         setTitle: () => { },
         activate: () => { },
+        newWindow: () => startWim(kind),
         close: () => {
             if (!exited) child.kill();
         },
     };
+}
+
+/** Start another Wim, in the same folder, which opens its own window. Wim
+ * runs detached, so it outlives the one that started it. (The native app,
+ * when that is what is showing Wim, starts another instance of itself
+ * instead; see `openHost`.) */
+function startWim(kind: Exclude<WindowKind, 'auto' | 'host'>): void {
+    spawn(process.execPath, [process.argv[1], `--window=${kind}`], {
+        cwd: process.cwd(),
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+    })
+        .on('error', (e) => process.stderr.write(`wim: could not open a new window: ${e.message}\n`))
+        .unref();
 }
 
 // ----- The native app's window -------------------------------------------------------
@@ -133,6 +152,8 @@ function openHost(url: string): WindowHandle {
             tell({ t: 'title', title });
         },
         activate: () => tell({ t: 'activate' }),
+        // The app starts another instance of itself, and its window.
+        newWindow: () => tell({ t: 'newWindow' }),
         // Wim exits right after, which ends stdout and tells the app to quit.
         close: () => { },
     };

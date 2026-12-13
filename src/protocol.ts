@@ -10,10 +10,11 @@ export type ClientMessage =
     /** Cmd shortcuts (Ctrl+Shift on Windows and Linux). `agents` (Cmd+L)
      * shows or hides the Claude Code panel, `terminal` (Cmd+J) the shell,
      * `terminalNew` (Cmd+T) adds a shell tab, and `terminalNext`/`Prev`
-     * (Cmd+] / Cmd+[) move between them. */
+     * (Cmd+] / Cmd+[) move between them. `newWindow` (Cmd+N) opens another
+     * Wim window. */
     | {
           t: 'command';
-          name: 'save' | 'selectAll' | 'copy' | 'cut' | 'paste' | 'agents' | 'terminal' | 'terminalNew' | 'terminalClose' | 'terminalNext' | 'terminalPrev';
+          name: 'save' | 'selectAll' | 'copy' | 'cut' | 'paste' | 'agents' | 'terminal' | 'terminalNew' | 'terminalClose' | 'terminalNext' | 'terminalPrev' | 'newWindow';
       }
     /** The right button went down at a point (the window's context menu
      * event). */

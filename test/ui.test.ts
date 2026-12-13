@@ -326,6 +326,13 @@ test('Cmd+V pastes the clipboard in Insert mode', () => {
     assert.equal(app.editor.buffer.text(), 'pasted');
 });
 
+test('Cmd+N opens a new window, from the dashboard too', () => {
+    let opened = 0;
+    const h = harness(undefined, [], { dashboard: true, onNewWindow: () => opened++ });
+    h.send({ t: 'command', name: 'newWindow' });
+    assert.equal(opened, 1);
+});
+
 test('malformed keys from the window are ignored', () => {
     const h = harness();
     h.send({ t: 'key', key: 'NotAKey', ctrl: false, alt: false });

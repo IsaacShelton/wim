@@ -91,6 +91,7 @@ export async function main(argv: string[]): Promise<void> {
         },
         onAudio: (cmd) => send(client, { t: 'audio', cmd }),
         onQuit: shutdown,
+        onNewWindow: () => window?.newWindow(),
     });
 
     /** Handle a message from the window, keeping the editor (and any

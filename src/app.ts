@@ -191,6 +191,8 @@ export interface AppOptions {
     onAudio?: (cmd: AudioCommand) => void;
     /** Called once when Wim should exit. */
     onQuit: () => void;
+    /** Called when another Wim window should open (Cmd+N). */
+    onNewWindow?: () => void;
     /** Opens a web link from a Markdown file (by default, in the default
      * browser). */
     openUrl?: (url: string) => void;
@@ -504,8 +506,12 @@ export class WimApp {
         this.render();
     }
 
-    private command(name: 'save' | 'selectAll' | 'copy' | 'cut' | 'paste' | 'agents' | 'terminal' | 'terminalNew' | 'terminalClose' | 'terminalNext' | 'terminalPrev'): void {
+    private command(name: 'save' | 'selectAll' | 'copy' | 'cut' | 'paste' | 'agents' | 'terminal' | 'terminalNew' | 'terminalClose' | 'terminalNext' | 'terminalPrev' | 'newWindow'): void {
         this.closeWarned = false;
+        if (name === 'newWindow') {
+            this.opts.onNewWindow?.();
+            return;
+        }
         if (this.dashboardState) {
             if (name === 'paste') {
                 const text = this.clipboard.getText();

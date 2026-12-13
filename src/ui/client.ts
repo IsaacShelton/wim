@@ -555,9 +555,15 @@ const NAMED: Record<string, string> = {
  * belongs to Vim. Returns whether the event was one. */
 function shortcut(e: KeyboardEvent): boolean {
     const command = isMac ? e.metaKey : e.ctrlKey && e.shiftKey;
-    if (!command) return false;
+    // Ctrl+Shift+N opens a new window on every platform, so it works on
+    // macOS too, where the other shortcuts use Cmd.
+    const newWindow = e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'n';
+    if (!command && !newWindow) return false;
     const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     switch (key) {
+        case 'n':
+            send({ t: 'command', name: 'newWindow' });
+            break;
         case 's':
             send({ t: 'command', name: 'save' });
             break;

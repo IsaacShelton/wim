@@ -50,6 +50,8 @@ enum FromEditor {
     Url { url: String },
     Title { title: String },
     Activate,
+    #[serde(rename = "newWindow")]
+    NewWindow,
 }
 
 /// The running editor, as far as the window needs it.
@@ -229,6 +231,7 @@ fn run_editor(app: Receiver<AppHandle>, editor: Arc<Editor>, args: Vec<OsString>
             FromEditor::Activate => {
                 let _ = window.set_focus();
             }
+            FromEditor::NewWindow => launch_new_window(),
         }
     }
 
@@ -254,6 +257,34 @@ fn run_editor(app: Receiver<AppHandle>, editor: Arc<Editor>, args: Vec<OsString>
         Some(&app),
         &format!("{reason}\n\n{}", String::from_utf8_lossy(&errors).trim()),
     );
+}
+
+/// Start another instance of the app, which opens its own window and runs its
+/// own editor. Started from the terminal, it inherits the folder to start in;
+/// from the Finder or Dock, it starts in the home directory, as the first one
+/// did.
+fn launch_new_window() {
+    let exe = match env::current_exe() {
+        Ok(exe) => exe,
+        Err(e) => {
+            eprintln!("wim: could not find the app to open a new window: {e}");
+            return;
+        }
+    };
+    let mut command = Command::new(exe);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    if let Err(e) = command.spawn() {
+        eprintln!("wim: could not open a new window: {e}");
+    }
 }
 
 /// Show why Wim couldn't start in the window, which then stays until it's
