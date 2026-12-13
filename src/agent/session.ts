@@ -18,6 +18,7 @@ import {
     SDKUserMessage,
     UsageInfo,
 } from './backend';
+import { recordBalanceSample } from './balance-history';
 import type { Preset, PresetName } from '../config';
 import type { Attachment } from './attachment';
 
@@ -639,6 +640,7 @@ export class AgentSession {
             const balance = await this.backend.balance?.(this.cwd);
             if (balance === undefined) return;
             this.balance = balance;
+            recordBalanceSample({ at: Date.now(), available: balance.available, currency: balance.currency });
             this.changed();
         } catch {
             // Not available (no account balance behind this agent).

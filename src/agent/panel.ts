@@ -16,6 +16,7 @@ import { Caret, DrawCmd } from '../protocol';
 import { charWidth, cutText, textWidth } from '../textwidth';
 import { theme } from '../theme';
 import { Attachment, imageAttachment, readAttachment } from './attachment';
+import { SpendRange, SPEND_RANGES, cumulativeSpent, readBalanceHistory } from './balance-history';
 import { AgentBackend, ContextUsage, PermissionMode, UsageInfo } from './backend';
 import { TextInput } from './input';
 import { AgentSession, EFFORTS, MODES, Prompt, modeLabel } from './session';
@@ -255,6 +256,7 @@ const HELP: [string, string][] = [
     ['P', 'Presets: pick one'],
     ['c', 'Context use, by kind'],
     ['u', 'Plan usage limits'],
+    ['b', 'Balance spent over time (week / month / year)'],
     ['y', 'Copy the last reply'],
     ['q', 'Hide the panel (Cmd+L shows it)'],
     ['Ctrl+h', 'To the editor (Ctrl+l comes back)'],
@@ -348,6 +350,8 @@ export class AgentPanel {
     showContext = false;
     showUsage = false;
     showHelp = false;
+    /** Which balance-spend graph range is shown, if any. */
+    showSpend: SpendRange | undefined;
     private cacheTimer: NodeJS.Timeout | undefined;
     /** The models the backends offer, once asked. */
     private models: ModelChoice[] | undefined;
@@ -1055,6 +1059,9 @@ export class AgentPanel {
             case 'u':
                 this.toggleUsage(s);
                 break;
+            case 'b':
+                this.cycleSpend();
+                break;
             case '?':
                 this.showHelp = !this.showHelp;
                 break;
@@ -1366,6 +1373,18 @@ export class AgentPanel {
         }
     }
 
+    /** Cycle the balance-spend graph: week -> month -> year -> off. */
+    private cycleSpend(): void {
+        const order: (SpendRange | undefined)[] = ['week', 'month', 'year', undefined];
+        const i = order.indexOf(this.showSpend);
+        this.showSpend = order[(i + 1) % order.length];
+        if (this.showSpend) {
+            const labels: Record<SpendRange, string> = { week: 'past week', month: 'past month', year: 'past year' };
+            this.message = `Balance spent: ${labels[this.showSpend]} (b to cycle)`;
+            void this.session?.refreshBalance();
+        }
+    }
+
     private presetPicker(s: AgentSession): PanelAction {
         const items = PRESET_NAMES.map((name) => {
             const p = this.opts.presets[name];
@@ -1586,6 +1605,7 @@ export class AgentPanel {
             y = this.paintSettings(cv, s, x, y, cols, now);
             if (this.showContext) y = this.paintContext(cv, s.context, x, y, cols);
             if (this.showUsage) y = this.paintUsage(cv, s, x, y, cols, now);
+            if (this.showSpend) y = this.paintSpend(cv, s, x, y, cols, now);
             cv.rect({ left: r.left + 1, top: y, right: r.right, bottom: y + 1 }, theme.TILDE);
             const inputTop = this.paintInput(cv, s, r, x, cols, focused);
             this.paintTranscript(cv, s, { left: r.left + 1, top: y + 4, right: r.right, bottom: inputTop - 4 }, x, cols, now);
@@ -1778,6 +1798,80 @@ export class AgentPanel {
             cv.text(x, y, cut(`Extra usage: ${used}`, cols), theme.COMMENT);
             y += lh;
         }
+        return y;
+    }
+
+    /** A graph of how much balance has been spent over the selected range. */
+    private paintSpend(cv: Canvas, _s: AgentSession, x: number, y: number, cols: number, now: number): number {
+        const range = this.showSpend;
+        if (!range) return y;
+        const { cw, lh } = cv;
+        const labels: Record<SpendRange, string> = { week: 'past week', month: 'past month', year: 'past year' };
+        const samples = readBalanceHistory();
+        const since = now - SPEND_RANGES[range];
+        const inRange = samples.filter((s) => s.at >= since);
+        const currency = inRange[inRange.length - 1]?.currency ?? samples[samples.length - 1]?.currency ?? 'USD';
+        const points = cumulativeSpent(samples, range, now, currency);
+        const total = points.length > 0 ? points[points.length - 1].spent : 0;
+        const title = `Spent (${labels[range]})  ${money(total, currency)} total`;
+        cv.text(x, y, cut(title, cols), theme.FG);
+        y += lh;
+
+        if (points.length === 0) {
+            cv.text(x, y, cut('No balance history yet (recorded when balance updates)', cols), theme.COMMENT);
+            return y + lh;
+        }
+
+        // With a single sample, pad to a flat line so the graph still renders.
+        const plotPoints = points.length === 1
+            ? [{ at: points[0].at - SPEND_RANGES[range], spent: points[0].spent }, points[0]]
+            : points;
+
+        const graphH = 4;
+        const max = Math.max(total, 0.01);
+        const maxLabel = money(max, currency);
+        const minLabel = money(0, currency);
+        const labelCols = Math.max(width(maxLabel), width(minLabel)) + 2;
+        const plotCols = Math.max(cols - labelCols, 4);
+        const start = plotPoints[0].at;
+        const end = plotPoints[plotPoints.length - 1].at;
+        const span = Math.max(end - start, 1);
+        const buckets: (number | undefined)[] = new Array<number | undefined>(plotCols).fill(undefined);
+        for (const p of plotPoints) {
+            const i = Math.min(Math.floor(((p.at - start) / span) * (plotCols - 1)), plotCols - 1);
+            buckets[i] = p.spent;
+        }
+        let lastVal = plotPoints[0].spent;
+        for (let i = 0; i < buckets.length; i++) {
+            const v = buckets[i];
+            if (v === undefined) buckets[i] = lastVal;
+            else lastVal = v;
+        }
+
+        const levels = graphH * 8;
+        const blocks = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+        for (let row = 0; row < graphH; row++) {
+            const rowBottom = (graphH - 1 - row) * 8;
+            const label = row === 0 ? maxLabel : row === graphH - 1 ? minLabel : '';
+            cv.text(x, y, cut(label.padStart(labelCols - 1) + ' ', labelCols), theme.COMMENT);
+            let line = '';
+            for (let i = 0; i < plotCols; i++) {
+                const v = (((buckets[i] ?? 0) as number) / max) * levels;
+                const fill = Math.min(Math.max(v - rowBottom, 0), 8);
+                line += blocks[Math.round(fill)] ?? ' ';
+            }
+            cv.text(x + labelCols * cw, y, line, theme.STRING);
+            y += lh;
+        }
+
+        const leftLabel = range === 'week' ? '7d ago' : range === 'month' ? '30d ago' : '1y ago';
+        const rightLabel = 'now';
+        cv.text(x + labelCols * cw, y, leftLabel, theme.COMMENT);
+        const rightX = x + (labelCols + Math.max(plotCols - width(rightLabel), 0)) * cw;
+        if (rightX > x + (labelCols + width(leftLabel) + 1) * cw) {
+            cv.text(rightX, y, rightLabel, theme.COMMENT);
+        }
+        y += lh;
         return y;
     }
 
