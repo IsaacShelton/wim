@@ -21,6 +21,16 @@
         "abbreviations": {
             "enabled": true,
             "mappings": [
+                { "abbr": "\\fn", "symbol": "λ" },
+                { "abbr": "\\ex", "symbol": "∃" },
+                { "abbr": "\\all", "symbol": "∀" },
+                { "abbr": "\\sigma", "symbol": "Σ" },
+                { "abbr": "\\pi", "symbol": "Π" },
+                { "abbr": "\\prod", "symbol": "×" },
+                { "abbr": "\\N", "symbol": "ℕ" },
+                { "abbr": "\\Z", "symbol": "ℤ" },
+                { "abbr": "\\B", "symbol": "𝔹" },
+                { "abbr": "\\eq", "symbol": "≡" },
                 { "abbr": "\\forall", "symbol": "∀" },
                 { "abbr": "\\exists", "symbol": "∃" },
                 { "abbr": "\\to", "symbol": "→" },
@@ -33,3 +43,4 @@
         }
     }
 }
+
