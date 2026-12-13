@@ -277,8 +277,13 @@ function page(hasIconFont: boolean): string {
 <title>Wim</title>
 <style>
 ${fontFace}
-html, body { margin: 0; height: 100%; overflow: hidden; background: #282c34; }
-canvas { display: block; width: 100vw; height: 100vh; cursor: text; }
+html, body {
+  margin: 0; height: 100%; overflow: hidden; background: #282c34;
+  /* Everything is drawn on the canvas, so there is no text to select.
+     Without this, a right-click drag can select the whole window. */
+  user-select: none; -webkit-user-select: none;
+}
+canvas { display: block; width: 100vw; height: 100vh; cursor: text; user-select: none; -webkit-user-select: none; }
 /* A focused, visually hidden text field the system input method (IME, e.g.
    macOS Pinyin) composes into; the editor itself is only a canvas. It must
    stay focusable (not display:none) and not capture pointer events. The

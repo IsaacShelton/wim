@@ -1251,6 +1251,9 @@ test('Ace tokens', () => {
         'f:Function :::Delimiter λ:Keyword (:Bracket $:Operator T:Type ::Delimiter Type:BuiltinType ' +
             ',:Delimiter x:Normal ::Delimiter T:Type ):Bracket ::Delimiter T:Type =:Operator x:Normal',
     );
+    // `λ` and `∀` stay keywords when a name follows with no space.
+    assert.equal(kinds('λn: ℕ'), 'λ:Keyword n:Normal ::Delimiter ℕ:BuiltinType');
+    assert.equal(kinds('∀x: T'), '∀:Keyword x:Normal ::Delimiter T:Type');
 });
 
 test('Ace comments carry across lines and strings end with the line', () => {

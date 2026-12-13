@@ -21,12 +21,14 @@
         "abbreviations": {
             "enabled": true,
             "mappings": [
+                { "abbr": "\\.", "symbol": "λ" },
                 { "abbr": "\\fn", "symbol": "λ" },
                 { "abbr": "\\ex", "symbol": "∃" },
                 { "abbr": "\\all", "symbol": "∀" },
                 { "abbr": "\\sigma", "symbol": "Σ" },
                 { "abbr": "\\pi", "symbol": "Π" },
                 { "abbr": "\\prod", "symbol": "×" },
+                { "abbr": "\\T", "symbol": "⊤" },
                 { "abbr": "\\top", "symbol": "⊤" },
                 { "abbr": "\\bot", "symbol": "⊥" },
                 { "abbr": "\\N", "symbol": "ℕ" },

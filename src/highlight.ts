@@ -826,6 +826,13 @@ function highlightAce(line: readonly string[], state: State): [Span[], State] {
                 i = j;
                 continue;
             }
+            // `λn` is the lambda and then `n`: the keyword stands on its own,
+            // as `∀x` does, rather than swallowing the name into a word.
+            if (c === 'λ' || c === '∀') {
+                spans.push([i, i + 1, 'Keyword']);
+                i++;
+                continue;
+            }
             if (isAceIdent(c)) {
                 let j = i + 1;
                 while (j < n && isAceIdent(line[j])) j++;

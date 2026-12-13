@@ -747,7 +747,12 @@ canvas.addEventListener('mousedown', (e) => {
         e.preventDefault();
         return;
     }
-    if (e.button !== 0) return;
+    if (e.button !== 0) {
+        // Other buttons (right-click opens the menu via `contextmenu`) must
+        // not start the webview's own drag/selection over the window.
+        e.preventDefault();
+        return;
+    }
     pressed = true;
     send({ t: 'mouse', kind: 'down', x: e.clientX, y: e.clientY, mod: isMac ? e.metaKey : e.ctrlKey, button: 'left' });
     e.preventDefault();
