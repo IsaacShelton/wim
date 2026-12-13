@@ -19,7 +19,7 @@ import { FileTree } from '../src/filetree';
 import { Glide } from '../src/glide';
 import { GitDiff, deletedLines, diffLines, lineChanges, readBase } from '../src/gitdiff';
 import { Buffer as TextBuffer } from '../src/editor/buffer';
-import { C, Cache, JS, MARKDOWN, RUST, State, Token, detect, highlightLine, NORMAL } from '../src/highlight';
+import { ACE, C, Cache, JS, MARKDOWN, RUST, State, Token, detect, highlightLine, NORMAL } from '../src/highlight';
 import * as icons from '../src/icons';
 import { imageSize } from '../src/image';
 import { Keymap } from '../src/keymap';
@@ -1212,6 +1212,61 @@ test('block comments span lines', () => {
     const [spans, end] = highlightLine(C, Array.from('end */ y'), state);
     assert.deepEqual(spans[0], [0, 6, 'Comment']);
     assert.deepEqual(end, NORMAL);
+    // A marker that ends its line isn't lost to the state that takes over.
+    assert.deepEqual(highlightLine(C, Array.from('x /*'), NORMAL)[0].at(-1), [2, 4, 'Comment']);
+});
+
+test('Ace tokens', () => {
+    assert.equal(detect('ace/v/ace1/examples/basics/hello.ace'), ACE);
+    const kinds = (line: string): string => tokens(ACE, line).map(([s, k]) => `${s}:${k}`).join(' ');
+    assert.equal(
+        kinds('main :: proc(): Void {'),
+        'main:Function :::Delimiter proc:Keyword (:Bracket ):Bracket ::Delimiter Void:BuiltinType {:Bracket',
+    );
+    // A definition's name: a type for `inductive`/`enum`, a function otherwise.
+    assert.equal(
+        kinds('List :: fn(T: Type) inductive {'),
+        'List:Type :::Delimiter fn:Keyword (:Bracket T:Type ::Delimiter Type:BuiltinType ):Bracket inductive:Keyword {:Bracket',
+    );
+    assert.match(
+        kinds('add :: fn(a, b: ℕ): ℕ = a + b'),
+        /^add:Function .*a:Normal ,:Delimiter b:Normal .*ℕ:BuiltinType .*a:Normal \+:Operator b:Normal$/,
+    );
+    // A qualified constructor is a use, not a definition.
+    assert.equal(kinds('Or::Right(refl)'), 'Or:Type :::Delimiter Right:Type (:Bracket refl:BuiltinConstant ):Bracket');
+    assert.equal(
+        kinds('p: ((1 ≡ 1) ∨ (2 ≡ 2)) = Or::Left(refl)'),
+        'p:Normal ::Delimiter (:Bracket (:Bracket 1:Number ≡:Operator 1:Number ):Bracket ' +
+            '∨:Operator (:Bracket 2:Number ≡:Operator 2:Number ):Bracket ):Bracket =:Operator ' +
+            'Or:Type :::Delimiter Left:Type (:Bracket refl:BuiltinConstant ):Bracket',
+    );
+    assert.equal(
+        kinds('Vec :: λ(T: Type): inductive(n: Nat): Type {'),
+        'Vec:Type :::Delimiter λ:Keyword (:Bracket T:Type ::Delimiter Type:BuiltinType ):Bracket ' +
+            '::Delimiter inductive:Keyword (:Bracket n:Normal ::Delimiter Nat:BuiltinType ):Bracket ' +
+            '::Delimiter Type:BuiltinType {:Bracket',
+    );
+    assert.equal(
+        kinds('f :: λ($T: Type, x: T): T = x'),
+        'f:Function :::Delimiter λ:Keyword (:Bracket $:Operator T:Type ::Delimiter Type:BuiltinType ' +
+            ',:Delimiter x:Normal ::Delimiter T:Type ):Bracket ::Delimiter T:Type =:Operator x:Normal',
+    );
+});
+
+test('Ace comments carry across lines and strings end with the line', () => {
+    const [openLine, open] = highlightLine(ACE, Array.from('x: Nat = /* start'), NORMAL);
+    assert.deepEqual(open, { t: 'BlockComment' });
+    assert.deepEqual(openLine.at(-1), [9, 17, 'Comment']);
+    const [spans, end] = highlightLine(ACE, Array.from('still */ y'), open);
+    assert.deepEqual(spans[0], [0, 8, 'Comment']);
+    assert.deepEqual(end, NORMAL);
+    // A comment marker that ends its line is still colored.
+    assert.deepEqual(highlightLine(ACE, Array.from('  /*'), NORMAL)[0], [[2, 4, 'Comment']]);
+    // Ace strings cannot go on past the end of a line, whose `"` is colored.
+    const [quote, after] = highlightLine(ACE, Array.from('x :: "'), NORMAL);
+    assert.deepEqual(quote.at(-1), [5, 6, 'String']);
+    assert.deepEqual(after, NORMAL);
+    assert.deepEqual(highlightLine(ACE, Array.from('x :: "open'), NORMAL)[1], NORMAL);
 });
 
 test('JavaScript regexes are told from division', () => {
@@ -1235,6 +1290,9 @@ test('only some strings go on past the end of a line', () => {
     assert.deepEqual(end(JS, 'const s = `template'), { t: 'Str', q: '`' });
     assert.deepEqual(end(RUST, 'let s = "multi'), { t: 'Str', q: '"' });
     assert.deepEqual(end(C, "char c = 'x"), NORMAL);
+    // The quote that ends the line opens the state; it is colored too.
+    assert.deepEqual(tokens(JS, 'const s = `').at(-1), ['`', 'String']);
+    assert.deepEqual(tokens(RUST, 'let s = "').at(-1), ['"', 'String']);
 });
 
 test('the highlight cache starts over for a reloaded buffer', () => {

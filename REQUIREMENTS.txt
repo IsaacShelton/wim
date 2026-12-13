@@ -280,6 +280,17 @@ made where a request was open to interpretation.
      keep their syntax color). Checked against a screenshot of Neovim:
      the colors of about 40 sampled tokens of each kind match. Comments are italic in Nord (the
      config's `styles.comments`). One Dark looks as before.
+12.3 Ace source files (`.ace`) are highlighted.
+     Decided: `ace` in `src/highlight.ts` follows the Ace lexer
+     (`ace/v/ace1/src/lexer.js`): `//` and `/* */` comments, `"` strings
+     that end with the line, decimal numbers, the keywords `fn` `λ` `proc`
+     `Fn` `return` `if` `else` `inductive` `enum` `extern` `∀`, the
+     prelude's types (with `ℕ` `𝔹` `⊤` `⊥`) and constants (`true` `false`
+     `void` `refl`). A name before `::` is the definition being introduced:
+     a type when its body is `inductive` or `enum`, otherwise a function
+     or value; `Type::Ctor` stays a use of a type. `≡`, `∨`, `$` and the
+     two-character operators are highlighted, and `Type` capitalizes
+     constructors and other types as in the rest of the highlighter.
 
 
 13. Split windows

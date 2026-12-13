@@ -240,6 +240,18 @@ export const LUA: Language = {
     quotes: ['"', "'"],
 };
 
+export const ACE: Language = {
+    ...BASE,
+    name: 'ace',
+    keywords: words('fn λ proc Fn return if else inductive enum extern ∀'),
+    // The prelude's types, with their unicode aliases (`ℕ` is `Nat`).
+    types: words('Nat Bool Void Never String Type Prop Impure Sort ℕ 𝔹 ⊤ ⊥'),
+    constants: words('true false void refl'),
+    lineComments: ['//'],
+    blockComment: ['/*', '*/'],
+    quotes: ['"'],
+};
+
 export const HTML: Language = {
     ...BASE,
     name: 'html',
@@ -275,6 +287,7 @@ for (const [lang, exts] of [
     [JSON_LANG, 'json'],
     [LUA, 'lua'],
     [MARKDOWN, 'md markdown mdx'],
+    [ACE, 'ace'],
     [HTML, 'html htm xhtml'],
     [CSS, 'css'],
 ] as const) {
@@ -370,6 +383,7 @@ export function highlightLine(lang: Language, line: readonly string[], state: St
     if (lang.name === 'markdown') return highlightMarkdown(line, state);
     if (lang.name === 'html') return highlightHtml(line, state);
     if (lang.name === 'css') return highlightCss(line, state);
+    if (lang.name === 'ace') return highlightAce(line, state);
     const n = line.length;
     const spans: Span[] = [];
     let i = 0;
@@ -446,6 +460,9 @@ export function highlightLine(lang: Language, line: readonly string[], state: St
             if (blockStart) {
                 i += Array.from(block[0]).length;
                 state = { t: 'BlockComment' };
+                // The line ends at the marker, so the branch above never runs
+                // to color it.
+                if (i >= n) spans.push([seg, n, 'Comment']);
                 continue;
             }
             // Not after `<`: that's a closing JSX tag (`</div>`).
@@ -462,6 +479,7 @@ export function highlightLine(lang: Language, line: readonly string[], state: St
                 if (lang.tripleQuotes && startsWith(line, i, c.repeat(3))) {
                     i += 3;
                     state = { t: 'TripleStr', q: c };
+                    if (i >= n) spans.push([seg, n, 'String']);
                     continue;
                 }
                 if (c === "'" && lang.lifetimes) {
@@ -477,6 +495,7 @@ export function highlightLine(lang: Language, line: readonly string[], state: St
                 }
                 i++;
                 state = { t: 'Str', q: c };
+                if (i >= n) spans.push([seg, n, 'String']);
                 continue;
             }
             if (isAsciiDigit(c) && (i === 0 || !isIdent(line[i - 1]))) {
@@ -743,6 +762,117 @@ function highlightCss(line: readonly string[], state: State): [Span[], State] {
     }
     const next: State = depth === 0 && !value && !comment ? NORMAL : { t: 'Css', depth, value, comment };
     return [spans, next];
+}
+
+/** Ace's operators written with two characters. */
+const ACE_TWO_CHAR_OPERATORS = ['==', '!=', '<=', '>=', '&&', '||', ':=', '$~'];
+
+/** Ace's identifier characters, which include its symbols `⊤` `⊥` `∀`. */
+function isAceIdent(c: string): boolean {
+    return isIdent(c) || c === '⊤' || c === '⊥' || c === '∀';
+}
+
+/** Ace: a name before `::` is the definition being made (a type when its
+ * body is an `inductive` or `enum`), `$T` captures and the unicode
+ * spellings `λ`, `∀`, `≡`, `∨` and `⊤`/`⊥` are its own. */
+function highlightAce(line: readonly string[], state: State): [Span[], State] {
+    const n = line.length;
+    const spans: Span[] = [];
+    let i = 0;
+    let seg = 0;
+    while (i < n) {
+        if (state.t === 'BlockComment') {
+            const j = find(line, i, '*/');
+            const e = j === undefined ? n : j + 2;
+            spans.push([seg, e, 'Comment']);
+            i = e;
+            if (j !== undefined) state = NORMAL;
+        } else {
+            const c = line[i];
+            seg = i;
+            if (startsWith(line, i, '//')) {
+                spans.push([i, n, 'Comment']);
+                break;
+            }
+            if (startsWith(line, i, '/*')) {
+                i += 2;
+                state = { t: 'BlockComment' };
+                if (i >= n) spans.push([seg, n, 'Comment']);
+                continue;
+            }
+            if (c === '"') {
+                // Ace strings end with the line; the lexer rejects one left open.
+                let j = i + 1;
+                while (j < n) {
+                    if (line[j] === '\\') {
+                        j += 2;
+                        continue;
+                    }
+                    if (line[j] === '"') {
+                        j++;
+                        break;
+                    }
+                    j++;
+                }
+                const e = Math.min(j, n);
+                spans.push([i, e, 'String']);
+                i = e;
+                continue;
+            }
+            if (isAsciiDigit(c) && (i === 0 || !isAceIdent(line[i - 1]))) {
+                let j = i + 1;
+                while (j < n && (isAsciiDigit(line[j]) || line[j] === '_')) j++;
+                spans.push([i, j, 'Number']);
+                i = j;
+                continue;
+            }
+            if (isAceIdent(c)) {
+                let j = i + 1;
+                while (j < n && isAceIdent(line[j])) j++;
+                const word = line.slice(i, j).join('');
+                const rest = line.slice(j).join('');
+                const next = rest.trimStart()[0];
+                let token: Token;
+                if (ACE.keywords.includes(word)) {
+                    token = 'Keyword';
+                } else if (ACE.types.includes(word)) {
+                    token = 'BuiltinType';
+                } else if (ACE.constants.includes(word)) {
+                    token = 'BuiltinConstant';
+                } else if (/^\s+::/.test(rest)) {
+                    // The name a definition introduces (`name ::`). `inductive`
+                    // and `enum` declare a type; anything else is a function or
+                    // a value. `List::Cons` is a use, not a definition.
+                    token = /\b(?:inductive|enum)\b/.test(rest) ? 'Type' : 'Function';
+                } else if (isUpper(c)) {
+                    token = 'Type';
+                } else if (next === '(') {
+                    token = 'Function';
+                } else {
+                    token = 'Normal';
+                }
+                spans.push([i, j, token]);
+                i = j;
+                continue;
+            }
+            const two = c + (line[i + 1] ?? '');
+            if (two === '::' || two === '->') {
+                spans.push([i, i + 2, 'Delimiter']);
+                i += 2;
+                continue;
+            }
+            if (ACE_TWO_CHAR_OPERATORS.includes(two)) {
+                spans.push([i, i + 2, 'Operator']);
+                i += 2;
+                continue;
+            }
+            if ('()[]{}'.includes(c)) spans.push([i, i + 1, 'Bracket']);
+            else if (';,.:'.includes(c)) spans.push([i, i + 1, 'Delimiter']);
+            else if ('=<>+-*/%!$≡∨'.includes(c)) spans.push([i, i + 1, 'Operator']);
+            i++;
+        }
+    }
+    return [spans, state];
 }
 
 /** A line's length in characters. */

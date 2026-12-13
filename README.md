@@ -146,7 +146,7 @@ The defaults are the same eight: `\forall` → ∀, `\exists` → ∃, `\to` →
 | `src/editor/ex.ts` | `:` commands |
 | `src/editor/search.ts` | Translates Vim regex syntax to JavaScript regular expressions |
 | `src/editor/abbreviations.ts` | The abbreviations for unicode characters: while typing in Insert or Replace mode, an abbreviation is replaced by the symbol it stands for |
-| `src/highlight.ts` | Syntax highlighting for Rust, C/C++, JS/TS, Python, Go, Java-likes, shell, Lua, JSON and config files |
+| `src/highlight.ts` | Syntax highlighting for Rust, C/C++, JS/TS, Python, Go, Java-likes, shell, Lua, JSON, config files and Ace (`.ace`) |
 | `src/filetree.ts` | The sidebar file tree |
 | `src/keymap.ts` | Key mappings translated from `~/.config/nvim/init.lua` |
 | `src/icons.ts` | File icons, generated from nvim-web-devicons plus `~/.config/nvim/lua/dev_icons.lua` |
