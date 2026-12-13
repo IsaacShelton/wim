@@ -22,11 +22,9 @@ export class Registers {
      * (as with Vim's `clipboard=unnamedplus`): on by default. `:set clipboard=`
      * opts out and keeps unnamed text in an internal register. */
     useSystemClipboard = true;
-    /** Also mirror unnamed deletes to the system clipboard
-     * (`clipboard=unnamed`). Off by default: deleting should not clobber what
-     * another application put there. */
-    mirrorDeletesToClipboard = false;
-    /** Copy unnamed yanks to the system clipboard (`editor.yankClipboard`). */
+    /** Copy unnamed yanks and deletes to the system clipboard
+     * (`editor.yankClipboard`). Both operations put text in the same place,
+     * so deleting copies there just as yanking does. */
     yankToClipboard = true;
 
     constructor(clipboard?: Clipboard) {
@@ -81,7 +79,7 @@ export class Registers {
             } else {
                 this.map.set('-', { ...reg });
             }
-            if (op === 'Yank' ? this.yankToClipboard : this.mirrorDeletesToClipboard) this.writeClipboard(reg);
+            if (this.yankToClipboard) this.writeClipboard(reg);
         }
         this.map.set('"', { ...reg });
     }

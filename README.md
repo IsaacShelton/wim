@@ -110,7 +110,7 @@ default, and a mistake in it is reported at startup and ignored.
 | `editor.wrap` | Whether long lines wrap onto several rows instead of scrolling sideways (default `false`) |
 | `editor.context` | Whether the lines the cursor is inside show at the top of the view once they have scrolled above it (default `true`) |
 | `editor.smoothScroll` | Whether the text and file tree glide when they scroll (`<C-d>`, `<C-u>`, `<C-f>`, `<C-b>`, `zz`, the mouse wheel, ...) instead of jumping, in rendered Markdown too (default `false`) |
-| `editor.yankClipboard` | Whether a yank copies to the system clipboard (default `true`); `"+y` still copies when off |
+| `editor.yankClipboard` | Whether unnamed yanks and deletes copy to the system clipboard (default `true`); `"+y` / `"+d` still copy when off |
 
 ## Layout
 
@@ -167,10 +167,11 @@ forms for whole lines (`dd`, `cc`, `yy`, `>>`, `gUU`).
 with counts (`3ix<Esc>`, `3.`, `5x`). Yanked text flashes briefly.
 
 **Registers:** unnamed, `"a`–`"z` (uppercase appends), `"0`, `"1`–`"9`, `"-`, black hole `"_`,
-and the system clipboard as `"+` / `"*`. With no register specified, `y` copies to the system
-clipboard and `p` puts what is on the system clipboard (not a separate internal register); naming a
-register, as in `"ay` / `"ap` or `"0p`, uses that register instead. Set `editor.yankClipboard` to
-`false` to stop unnamed yanks from copying to the clipboard.
+and the system clipboard as `"+` / `"*`. With no register specified, `y` and deletions (`d`, `c`,
+`x`, ...) copy to the system clipboard and `p` puts what is on the system clipboard (not a separate
+internal register); naming a register, as in `"ay` / `"ap` or `"0p`, uses that register instead.
+Set `editor.yankClipboard` to `false` to stop unnamed yanks and deletions from copying to the
+clipboard.
 
 **Insert mode:** auto-indent, extra indent after `{ ( [`, a closing `}` dedents,
 `<Tab>` inserts spaces, `<BS>` removes one indent level, `<C-w> <C-u> <C-t> <C-d>`.
@@ -558,8 +559,8 @@ it was closed.
 the absolute number on the cursor line), `ignorecase`, `smartcase`, `hlsearch`,
 `incsearch`, `expandtab`, `autoindent`, `autopairs`, `wrap`, `context`, `showdeleted`, `tabstop`, `shiftwidth`,
 `scrolloff`, `clipboard` (unnamed yank/put use the system clipboard by default;
-`clipboard=` turns that off, `clipboard=unnamed` also puts deletes there). Each supports the
-`no`, `!` and `?` forms.
+`clipboard=` turns that off). Deletions copy to the clipboard like yanks unless
+`editor.yankClipboard` is off. Each supports the `no`, `!` and `?` forms.
 
 **Desktop additions:** click to place the cursor, drag to select, Cmd+C / Cmd+X copy or cut the
 selection, Cmd+V pastes, Cmd+S saves, Cmd+L shows the agents panel, Cmd+J the terminal, Cmd+T a new

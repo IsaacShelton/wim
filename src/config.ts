@@ -54,7 +54,7 @@ export interface Config {
         /** Whether the lines the cursor is inside show at the top of the
          * view once they have scrolled above it (`:set context`). */
         context: boolean;
-        /** Whether a yank copies to the system clipboard. */
+        /** Whether unnamed yanks and deletes copy to the system clipboard. */
         yankClipboard: boolean;
     };
 }

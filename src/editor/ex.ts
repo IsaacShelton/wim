@@ -533,9 +533,7 @@ function setOption(ed: Editor, arg: string): void {
         const name = arg.slice(0, eq);
         const value = arg.slice(eq + 1);
         if (name === 'clipboard' || name === 'cb') {
-            const unnamed = value.includes('unnamed');
-            ed.registers.useSystemClipboard = unnamed;
-            ed.registers.mirrorDeletesToClipboard = unnamed;
+            ed.registers.useSystemClipboard = value.includes('unnamed');
             return;
         }
         if (!/^[0-9]+$/.test(value)) fail(`E521: Number required after =: ${arg}`);

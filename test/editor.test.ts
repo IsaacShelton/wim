@@ -687,19 +687,45 @@ test('an unnamed put falls back to internal text only when the clipboard is empt
     assert.equal(ed.buffer.text(), 'b\na', 'a delete still supplies text for a following p');
 });
 
-test('yanks copy to the clipboard unless yankClipboard is off', () => {
+test('unnamed deletes copy to the clipboard just like yanks', () => {
+    const clipboard = new MemoryClipboard();
+    const cases: Array<[string, string]> = [
+        ['dd', 'foo bar\n'],
+        ['x', 'f'],
+        ['dw', 'foo '],
+        ['cc', 'foo bar\n'],
+        ['vlld', 'foo'],
+    ];
+    for (const [keys, expected] of cases) {
+        clipboard.text = 'keep';
+        const ed = Editor.fromText('foo bar', clipboard);
+        ed.handleKeys(parseKeys(keys));
+        assert.equal(clipboard.text, expected, `${keys} copies its text`);
+    }
+
+    clipboard.text = 'keep';
+    const named = Editor.fromText('foo bar', clipboard);
+    named.handleKeys(parseKeys('"add'));
+    assert.equal(clipboard.text, 'keep', 'naming a register opts out, as it does for a yank');
+});
+
+test('yanks and deletes copy to the clipboard unless yankClipboard is off', () => {
     const clipboard = new MemoryClipboard();
     const ed = Editor.fromText('foo bar', clipboard);
     ed.handleKeys(parseKeys('yiw'));
     assert.equal(clipboard.text, 'foo', 'yank copies by default');
-    clipboard.text = 'keep';
-    ed.handleKeys(parseKeys('dw'));
-    assert.equal(clipboard.text, 'keep', 'delete leaves the clipboard alone');
+
     ed.registers.yankToClipboard = false;
+    clipboard.text = 'keep';
     ed.handleKeys(parseKeys('yiw'));
-    assert.equal(clipboard.text, 'keep', 'no copy with the setting off');
-    ed.handleKeys(parseKeys('"+yiw'));
-    assert.equal(clipboard.text, 'bar', 'the clipboard register still copies');
+    assert.equal(clipboard.text, 'keep', 'no yank copy with the setting off');
+    ed.handleKeys(parseKeys('x'));
+    assert.equal(clipboard.text, 'keep', 'no delete copy either');
+
+    const explicit = Editor.fromText('foo bar', clipboard);
+    explicit.registers.yankToClipboard = false;
+    explicit.handleKeys(parseKeys('"+yiw'));
+    assert.equal(clipboard.text, 'foo', 'the clipboard register still copies');
 });
 
 // ----- Context at the top of the view ------------------------------------------
