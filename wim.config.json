@@ -17,6 +17,19 @@
     "editor": {
         "smoothCaret": true,
         "smoothScroll": true,
-        "yankClipboard": true
+        "yankClipboard": true,
+        "abbreviations": {
+            "enabled": true,
+            "mappings": [
+                { "abbr": "\\forall", "symbol": "∀" },
+                { "abbr": "\\exists", "symbol": "∃" },
+                { "abbr": "\\to", "symbol": "→" },
+                { "abbr": "\\and", "symbol": "∧" },
+                { "abbr": "\\or", "symbol": "∨" },
+                { "abbr": "\\ne", "symbol": "≠" },
+                { "abbr": "\\alpha", "symbol": "α" },
+                { "abbr": "\\lambda", "symbol": "λ" }
+            ]
+        }
     }
 }

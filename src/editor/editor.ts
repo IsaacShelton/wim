@@ -9,6 +9,7 @@ import { Clipboard } from '../clipboard';
 import { AudioInfo } from '../audio';
 import { ImageInfo } from '../image';
 import { displayName, expandTilde } from '../paths';
+import { Abbreviation, DEFAULT_ABBREVIATIONS, findAbbreviation } from './abbreviations';
 import * as autopairs from './autopairs';
 import { Buffer, Line, Pos, isWhitespace, order, pos, posEq } from './buffer';
 import * as buffers from './buffers';
@@ -132,6 +133,10 @@ export class Editor {
     cursor: Pos = pos(0, 0);
     mode: Mode = 'Normal';
     options: Options = defaultOptions();
+    /** The abbreviations that exist: while in Insert or Replace mode,
+     * typing one replaces it with the symbol it stands for. Undefined
+     * turns the substitution off. */
+    abbreviations: Abbreviation[] | undefined = DEFAULT_ABBREVIATIONS;
     filePath: string | undefined;
     savedVersion = 0;
 
@@ -621,6 +626,7 @@ export class Editor {
         text = text.replace(/\r\n/g, '\n');
         if (isInsert(this.mode)) {
             this.cursor = this.buffer.insertText(this.cursor, text);
+            this.substituteAbbreviation();
         } else if (isCmdLine(this.mode)) {
             this.cmdline += text.split('\n')[0];
         } else if (text !== '') {
@@ -999,7 +1005,25 @@ export class Editor {
                 } else {
                     this.insertChar(key.key);
                 }
+                // A just-typed abbreviation is replaced by its symbol.
+                this.substituteAbbreviation();
         }
+        this.updateWantCol();
+    }
+
+    /** After a character was inserted in Insert or Replace mode, replace
+     * the abbreviation just typed with the symbol it stands for, e.g.
+     * `\alpha` with α. */
+    private substituteAbbreviation(): void {
+        if (this.abbreviations === undefined) return;
+        const cur = this.cursor;
+        const line = this.buffer.line(cur.line);
+        const hit = findAbbreviation(line, cur.col, this.abbreviations);
+        if (hit === undefined) return;
+        const symbol = Array.from(hit.abbr.symbol);
+        const l = cur.line;
+        this.buffer.replaceLine(l, line.slice(0, hit.start).concat(symbol, line.slice(cur.col)));
+        this.cursor = pos(l, hit.start + symbol.length);
         this.updateWantCol();
     }
 

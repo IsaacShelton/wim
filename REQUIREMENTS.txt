@@ -508,3 +508,18 @@ made where a request was open to interpretation.
      Decided: `:set context` / `:set nocontext` (on by default), also
      "Context at Top" in the right-click menu, and `editor.context` in the
      settings file (15.1). Clicking a context row jumps to its line.
+
+
+21. Abbreviations for unicode characters
+---------------------------------------
+
+21.1 While in Insert or Replace mode, typing an abbreviation replaces
+     it with the symbol it stands for, e.g. `\alpha` → α, so
+     `\forall \exists` gives ∀ ∃.
+     Decided: the abbreviation is replaced as soon as it is typed, so
+     `\alpha\to` gives α→. Only the text just before the cursor is
+     recognized, so an incomplete or unknown abbreviation is typed as
+     usual, and the symbol keeps its place if more is typed after it.
+21.2 `editor.abbreviations.enabled` turns the ability on and off (on by
+     default), and `editor.abbreviations.mappings` chooses which
+     abbreviations exist (the standard set by default).

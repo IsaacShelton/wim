@@ -8,6 +8,7 @@ import * as path from 'node:path';
 import { EffortLevel } from './agent/backend';
 import { EFFORTS } from './agent/session';
 import { ThemeName, isThemeName } from './theme';
+import { Abbreviation, DEFAULT_ABBREVIATIONS } from './editor/abbreviations';
 
 /** How hard an agent is asked to work: the model, and its effort. */
 export interface Preset {
@@ -20,6 +21,17 @@ export interface Preset {
 
 export const PRESET_NAMES = ['low', 'medium', 'high'] as const;
 export type PresetName = (typeof PRESET_NAMES)[number];
+
+/** The abbreviation settings: whether typing an abbreviation
+ * substitutes the symbol for it, and which abbreviations exist. */
+export interface Abbreviations {
+    /** Whether typing an abbreviation substitutes the symbol for it
+     * (default `true`). */
+    enabled: boolean;
+    /** The abbreviations that exist: the text typed, and the symbol it is
+     * substituted with. */
+    mappings: Abbreviation[];
+}
 
 export interface Config {
     theme: ThemeName;
@@ -56,6 +68,9 @@ export interface Config {
         context: boolean;
         /** Whether unnamed yanks and deletes copy to the system clipboard. */
         yankClipboard: boolean;
+        /** Whether typing an abbreviation substitutes the symbol for it,
+         * and which abbreviations exist. */
+        abbreviations: Abbreviations;
     };
 }
 
@@ -81,6 +96,7 @@ export const DEFAULT_CONFIG: Config = {
         wrap: false,
         context: true,
         yankClipboard: true,
+        abbreviations: { enabled: true, mappings: DEFAULT_ABBREVIATIONS },
     },
 };
 
@@ -99,6 +115,41 @@ type Obj = Record<string, unknown>;
 
 function isObject(v: unknown): v is Obj {
     return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** The abbreviations from the `mappings` value: an array of
+ * `{ abbr, symbol }` objects (or `[abbr, symbol]` pairs, or `"abbr symbol"`
+ * strings), or an object mapping abbr to symbol. Bad entries are skipped
+ * with a warning. */
+function readAbbrevMappings(value: unknown, warn: (key: string, expected: string) => void): Abbreviation[] {
+    const out: Abbreviation[] = [];
+    if (Array.isArray(value)) {
+        for (let i = 0; i < value.length; i++) {
+            const item = value[i];
+            const bad = (): void =>
+                warn(`editor.abbreviations.mappings[${i}]`, 'an object with "abbr" and "symbol", a [abbr, symbol] pair, or a "abbr symbol" string');
+            if (isObject(item)) {
+                const abbr = item.abbr ?? item.name ?? item.abbreviation;
+                const symbol = item.symbol ?? item.unicode ?? item.target;
+                if (typeof abbr === 'string' && abbr !== '' && typeof symbol === 'string' && symbol !== '') out.push({ abbr, symbol });
+                else bad();
+            } else if (Array.isArray(item) && item.length === 2 && typeof item[0] === 'string' && typeof item[1] === 'string') {
+                out.push({ abbr: item[0], symbol: item[1] });
+            } else if (typeof item === 'string') {
+                const m = item.match(/^(\S+)\s+(\S+)$/);
+                if (m) out.push({ abbr: m[1], symbol: m[2] });
+                else bad();
+            } else {
+                bad();
+            }
+        }
+    } else if (isObject(value)) {
+        for (const key of Object.keys(value)) {
+            const symbol = (value as Obj)[key];
+            if (typeof symbol === 'string') out.push({ abbr: key, symbol });
+        }
+    }
+    return out;
 }
 
 /** The settings in `text` (JSON), over the defaults, and what was wrong with
@@ -188,6 +239,26 @@ export function parseConfig(text: string): { config: Config; warnings: string[] 
             if (value === undefined) continue;
             if (typeof value === 'boolean') config.editor[key] = value;
             else warn(`editor.${key}`, 'true or false');
+        }
+        const abbr = editor.abbreviations;
+        if (abbr !== undefined) {
+            if (typeof abbr === 'boolean') {
+                config.editor.abbreviations.enabled = abbr;
+            } else if (isObject(abbr)) {
+                if (abbr.enabled !== undefined) {
+                    if (typeof abbr.enabled === 'boolean') config.editor.abbreviations.enabled = abbr.enabled;
+                    else warn('editor.abbreviations.enabled', 'true or false');
+                }
+                if (abbr.mappings !== undefined) {
+                    if (Array.isArray(abbr.mappings) || isObject(abbr.mappings)) {
+                        config.editor.abbreviations.mappings = readAbbrevMappings(abbr.mappings, warn);
+                    } else {
+                        warn('editor.abbreviations.mappings', 'an array of { abbr, symbol } objects, or an object');
+                    }
+                }
+            } else {
+                warn('editor.abbreviations', 'true or false, or an object');
+            }
         }
     }
     return { config, warnings };

@@ -395,6 +395,10 @@ export class WimApp {
         this.editor.options.wrap = this.config.editor.wrap;
         this.editor.options.context = this.config.editor.context;
         this.editor.registers.yankToClipboard = this.config.editor.yankClipboard;
+        // The abbreviations: typing one in Insert or Replace mode replaces
+        // it with the symbol it stands for.
+        this.editor.abbreviations =
+            this.config.editor.abbreviations.enabled ? this.config.editor.abbreviations.mappings : undefined;
         // The deleted lines the view draws take rows away from the cursor.
         this.editor.extraRowsAbove = (line) => {
             if (!this.editor.options.showdeleted) return 0;

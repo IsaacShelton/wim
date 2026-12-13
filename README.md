@@ -97,6 +97,26 @@ default, and a mistake in it is reported at startup and ignored.
 }
 ```
 
+`editor.abbreviations` turns the abbreviations for unicode characters on (`enabled`) and
+chooses which exist (`mappings`): each entry names the abbreviation as typed and the symbol
+it is replaced with. For example:
+
+```json
+"editor": { "abbreviations": { "enabled": true, "mappings": [
+    { "abbr": "\\forall", "symbol": "∀" },
+    { "abbr": "\\exists", "symbol": "∃" },
+    { "abbr": "\\to", "symbol": "→" },
+    { "abbr": "\\and", "symbol": "∧" },
+    { "abbr": "\\or", "symbol": "∨" },
+    { "abbr": "\\ne", "symbol": "≠" },
+    { "abbr": "\\alpha", "symbol": "α" },
+    { "abbr": "\\lambda", "symbol": "λ" }
+] } }
+```
+
+The defaults are the same eight: `\forall` → ∀, `\exists` → ∃, `\to` → →,
+`\and` → ∧, `\or` → ∨, `\ne` → ≠, `\alpha` → α and `\lambda` → λ.
+
 | Setting | Meaning |
 | --- | --- |
 | `theme` | `onedark` (default) or `nord`; `,th` still switches while running |
@@ -111,6 +131,8 @@ default, and a mistake in it is reported at startup and ignored.
 | `editor.context` | Whether the lines the cursor is inside show at the top of the view once they have scrolled above it (default `true`) |
 | `editor.smoothScroll` | Whether the text and file tree glide when they scroll (`<C-d>`, `<C-u>`, `<C-f>`, `<C-b>`, `zz`, the mouse wheel, ...) instead of jumping, in rendered Markdown too (default `false`) |
 | `editor.yankClipboard` | Whether unnamed yanks and deletes copy to the system clipboard (default `true`); `"+y` / `"+d` still copy when off |
+| `editor.abbreviations.enabled` | Whether typing an abbreviation in Insert or Replace mode replaces it with the symbol it stands for (default `true`) |
+| `editor.abbreviations.mappings` | The abbreviations that exist: each is the text typed and the symbol it is substituted with (default the standard set: `\forall` → ∀, `\exists` → ∃, `\to` → →, `\and` → ∧, `\or` → ∨, `\ne` → ≠, `\alpha` → α, `\lambda` → λ) |
 
 ## Layout
 
@@ -123,6 +145,7 @@ default, and a mistake in it is reported at startup and ignored.
 | `src/editor/buffers.ts` | Multiple buffers and file I/O |
 | `src/editor/ex.ts` | `:` commands |
 | `src/editor/search.ts` | Translates Vim regex syntax to JavaScript regular expressions |
+| `src/editor/abbreviations.ts` | The abbreviations for unicode characters: while typing in Insert or Replace mode, an abbreviation is replaced by the symbol it stands for |
 | `src/highlight.ts` | Syntax highlighting for Rust, C/C++, JS/TS, Python, Go, Java-likes, shell, Lua, JSON and config files |
 | `src/filetree.ts` | The sidebar file tree |
 | `src/keymap.ts` | Key mappings translated from `~/.config/nvim/init.lua` |
@@ -181,6 +204,8 @@ word or to close a string), typing a closer that is already there steps over it,
 between an empty pair deletes both. `'` is left alone. `"""` in Python and ```` ``` ```` in
 Markdown get closing triples. Confirming a function or method from the completion menu adds
 `()` with the cursor inside. `:set noautopairs` turns it off.
+Abbreviations for unicode characters (the `editor.abbreviations` settings) are replaced by
+their symbol as typed: typing `\alpha` inserts α.
 macOS word editing: Option+Left/Right move by word, Option+Delete (⌫) deletes the word before
 the cursor, Option+fn+Delete (⌦) deletes the word after it. Option+Left/Right also move by
 word in Normal mode, and Option+Delete deletes a word on the command line.
