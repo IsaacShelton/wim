@@ -199,9 +199,10 @@ function exCommand(ed: Editor, input: string): void {
             if (args !== '' && !/^[0-9]+$/.test(args)) fail(`E94: No matching buffer for ${args}`);
             const id = args === '' ? undefined : Number(args);
             const info = ed.bufferList().find((b) => (id === undefined ? b.active : b.id === id));
-            // Closing a buffer with unsaved changes asks first.
+            // Closing a buffer with unsaved changes asks whether to save
+            // them first (`s`), close it anyway (`i`) or leave it (`c`).
             if (info?.modified && !bang) {
-                ed.ask(`Discard changes to "${info.name}"?`, () => deleteBuffer(ed, id, true));
+                ed.askClose(info.name, id, () => deleteBuffer(ed, id, true));
                 return;
             }
             deleteBuffer(ed, id, bang);
@@ -532,7 +533,9 @@ function setOption(ed: Editor, arg: string): void {
         const name = arg.slice(0, eq);
         const value = arg.slice(eq + 1);
         if (name === 'clipboard' || name === 'cb') {
-            ed.registers.useSystemClipboard = value.includes('unnamed');
+            const unnamed = value.includes('unnamed');
+            ed.registers.useSystemClipboard = unnamed;
+            ed.registers.mirrorDeletesToClipboard = unnamed;
             return;
         }
         if (!/^[0-9]+$/.test(value)) fail(`E521: Number required after =: ${arg}`);

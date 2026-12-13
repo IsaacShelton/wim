@@ -74,13 +74,14 @@ made where a request was open to interpretation.
 3.2  Tab and Shift+Tab cycle to the next and previous buffer.
 3.3  Open buffers are shown along the top of the window when there is more
      than one.
-3.4  `,x` and `:q` on a buffer with unsaved changes ask y/n rather than
-     refusing (asked for later).
-     Decided: `Discard changes to "name"? (y/n)` on the command line, for
+3.4  `,x` and `:q` on a buffer with unsaved changes ask what to do with
+     them rather than refusing (asked for later).
+     Decided: `Save changes to "name"? (S/I/C)` on the command line, for
      `:q` (also on the last buffer, before quitting) and `:bd` (which `,x`
-     maps to). `y` closes it; `n` or Esc keeps it; any other key keeps it
-     and does what it does, so typing `:q!` still works. `:qa` and closing
-     the window are unchanged.
+     maps to), as well as a middle click on a tab. `s` writes the buffer
+     and closes it, `i` ignores the changes and closes it, `c` or Esc keeps
+     it; any other key keeps it and does what it does, so typing `:q!` still
+     works. `:qa` and closing the window are unchanged.
 
 
 4. File tree

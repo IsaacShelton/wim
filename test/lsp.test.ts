@@ -211,7 +211,7 @@ function handle(msg) {
             return { capabilities: {
                 textDocumentSync: { openClose: true, change: 1, save: true },
                 completionProvider: { triggerCharacters: ['.'], resolveProvider: true },
-                hoverProvider: true, definitionProvider: true, renameProvider: true, documentFormattingProvider: true,
+                hoverProvider: true, definitionProvider: true, referencesProvider: true, renameProvider: true, documentFormattingProvider: true,
                 signatureHelpProvider: { triggerCharacters: ['(', ','], retriggerCharacters: [')'] },
                 semanticTokensProvider: { legend: { tokenTypes: ['variable', 'parameter'], tokenModifiers: [] }, full: true },
             } };
@@ -222,8 +222,13 @@ function handle(msg) {
         case 'textDocument/definition': {
             const word = wordAt(p.textDocument.uri, p.position);
             const line = lines(p.textDocument.uri).findIndex((l) => l.includes('fn ' + word));
+            if (line < 0) return null;
             const character = lines(p.textDocument.uri)[line].indexOf(word);
             return { uri: p.textDocument.uri, range: { start: { line, character }, end: { line, character } } };
+        }
+        case 'textDocument/references': {
+            const word = wordAt(p.textDocument.uri, p.position);
+            return occurrences(p.textDocument.uri, word).map((range) => ({ uri: p.textDocument.uri, range }));
         }
         case 'textDocument/completion':
             return { isIncomplete: false, items: [
@@ -392,6 +397,34 @@ test('K shows hover documentation and gd goes to the definition', async () => {
         assert.deepEqual(h.app.editor.cursor, pos(3, 4));
         h.type('<C-y>');
         assert.deepEqual(h.app.editor.cursor, pos(0, 3));
+    } finally {
+        h.done();
+    }
+});
+
+test('gr and gd say so when there is nothing to go to', async () => {
+    const h = lspHarness('fn main() {\n    bad();\n}\n');
+    try {
+        await h.until('the server', () => h.text().includes('bad is bad'));
+        h.type('2G^gr');
+        await h.until('no references', () => h.text().includes('No references found'));
+        assert.equal(h.app.editor.message?.text, 'No references found', 'shown on the status line');
+
+        h.type('gd');
+        await h.until('no definitions', () => h.text().includes('No definitions found'));
+        assert.equal(h.app.editor.message?.text, 'No definitions found', 'the same for goto definition');
+    } finally {
+        h.done();
+    }
+});
+
+test('gr skips the reference under the cursor and jumps to the others', async () => {
+    const h = lspHarness('fn main() {\n    thing();\n    thing();\n}\n');
+    try {
+        await h.until('the server', () => h.app.editor.buffer.lineCount() === 4);
+        h.type('2G^gr');
+        await h.until('the jump', () => h.app.editor.cursor.line === 2);
+        assert.equal(h.app.editor.message, undefined, 'no "no references" message when there is one elsewhere');
     } finally {
         h.done();
     }

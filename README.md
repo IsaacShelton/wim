@@ -167,8 +167,10 @@ forms for whole lines (`dd`, `cc`, `yy`, `>>`, `gUU`).
 with counts (`3ix<Esc>`, `3.`, `5x`). Yanked text flashes briefly.
 
 **Registers:** unnamed, `"a`–`"z` (uppercase appends), `"0`, `"1`–`"9`, `"-`, black hole `"_`,
-and the system clipboard as `"+` / `"*`. Yanks also copy to the system clipboard by default;
-set `editor.yankClipboard` to `false` to turn that off.
+and the system clipboard as `"+` / `"*`. With no register specified, `y` copies to the system
+clipboard and `p` puts what is on the system clipboard (not a separate internal register); naming a
+register, as in `"ay` / `"ap` or `"0p`, uses that register instead. Set `editor.yankClipboard` to
+`false` to stop unnamed yanks from copying to the clipboard.
 
 **Insert mode:** auto-indent, extra indent after `{ ( [`, a closing `}` dedents,
 `<Tab>` inserts spaces, `<BS>` removes one indent level, `<C-w> <C-u> <C-t> <C-d>`.
@@ -198,9 +200,10 @@ each buffer keeps its own cursor, undo history and marks. `:ls`, `:b N`, `:b nam
 `:wqa`/`:xa`. A tab line across the top shows the open buffers when there is more than one;
 click a tab to switch. `:q`, `:wq`, `:x`, `ZZ` and `ZQ` close the current buffer, and quit only
 when it is the last one; `:qa` quits everything and refuses while any buffer has unsaved changes.
-`:q` and `:bd` (`,x`) on a buffer with unsaved changes ask `Discard changes to "name"? (y/n)`:
-`y` closes it, `n` or Esc keeps it, and any other key keeps it and does what it does (so `:q!`
-still works). An unnamed buffer holding nothing but whitespace never counts as changed, even
+`:q` and `:bd` (`,x`) on a buffer with unsaved changes ask `Save changes to "name"? (S/I/C)`: `s`
+writes it and closes it, `i` ignores the changes and closes it, `c` or Esc keeps it, and any other
+key keeps it and does what it does (so `:q!` still works). A middle click on a tab asks the same.
+An unnamed buffer holding nothing but whitespace never counts as changed, even
 after something was typed into it and deleted again.
 
 **File tree:** Ctrl+n shows or hides a sidebar tree of the working directory and focuses it,
@@ -554,7 +557,9 @@ it was closed.
 **Options (`:set`):** `number`, `relativenumber` (both on by default: relative numbers, with
 the absolute number on the cursor line), `ignorecase`, `smartcase`, `hlsearch`,
 `incsearch`, `expandtab`, `autoindent`, `autopairs`, `wrap`, `context`, `showdeleted`, `tabstop`, `shiftwidth`,
-`scrolloff`, `clipboard=unnamed`. Each supports the `no`, `!` and `?` forms.
+`scrolloff`, `clipboard` (unnamed yank/put use the system clipboard by default;
+`clipboard=` turns that off, `clipboard=unnamed` also puts deletes there). Each supports the
+`no`, `!` and `?` forms.
 
 **Desktop additions:** click to place the cursor, drag to select, Cmd+C / Cmd+X copy or cut the
 selection, Cmd+V pastes, Cmd+S saves, Cmd+L shows the agents panel, Cmd+J the terminal, Cmd+T a new

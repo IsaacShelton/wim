@@ -101,6 +101,14 @@ function newInsertSession(count = 0, openLine = false): InsertSession {
     return { count, openLine, typed: [] };
 }
 
+/** The key that answers a pending question: `escape` for Esc, the character
+ * lower-cased otherwise (undefined for a key with no character). */
+function answerKey(key: KeyInput): string | undefined {
+    if (key.key === 'Esc') return 'escape';
+    const c = charOf(key);
+    return c === undefined ? undefined : c.toLowerCase();
+}
+
 export interface LastSearch {
     pattern: string;
     forward: boolean;
@@ -176,9 +184,9 @@ export class Editor {
     historyIndex: number | undefined;
 
     message: Message | undefined;
-    /** A question on the command line waiting for `y` or `n`, and what `y`
-     * does. */
-    question: { text: string; yes: () => void } | undefined;
+    /** A question on the command line waiting for one of `keys`, and what an
+     * answer does (`escape` stands in for Esc). */
+    question: { text: string; keys: readonly string[]; run: (key: string) => void } | undefined;
     quitRequested = false;
 
     /** Every open buffer. The active buffer's state lives in the fields above
@@ -242,31 +250,61 @@ export class Editor {
     /** Ask a yes-or-no question on the command line; the next key answers
      * it, and `y` runs `yes`. */
     ask(text: string, yes: () => void): void {
-        this.question = { text: `${text} (y/n)`, yes };
-        this.message = { text: this.question.text, error: false };
+        this.setQuestion(`${text} (y/n)`, ['y', 'n'], (k) => {
+            if (k === 'y') yes();
+        });
+    }
+
+    /** Ask a question whose answers are named keys, offered on the command
+     * line as `(S/I/C)`-style hints: `choices` maps each key to what it does.
+     * A key that isn't one of them, and Esc, leaves the question without
+     * acting on it. */
+    askChoice(text: string, choices: Record<string, () => void>): void {
+        const keys = Object.keys(choices);
+        const hint = keys.map((k) => k.toUpperCase()).join('/');
+        this.setQuestion(`${text} (${hint})`, keys, (k) => choices[k]?.());
+    }
+
+    /** Ask what to do about the unsaved changes of buffer `id` (the active
+     * one when undefined) while it closes: `s` writes it first, `i` closes it
+     * anyway, `c` (or Esc) leaves it alone. `close` does the closing. */
+    askClose(name: string, id: number | undefined, close: () => void): void {
+        this.askChoice(`Save changes to "${name}"?`, {
+            s: () => {
+                if (buffers.saveBeforeClose(this, id)) close();
+            },
+            i: close,
+            c: () => {},
+        });
+    }
+
+    private setQuestion(text: string, keys: readonly string[], run: (key: string) => void): void {
+        this.question = { text, keys, run };
+        this.message = { text, error: false };
     }
 
     /** Whether `key` answers the pending question, without answering it. A
      * focus that keeps control (the dashboard, a picker) can ask this before
      * using the key for itself. */
     answersQuestion(key: KeyInput): boolean {
-        if (!this.question) return false;
-        const c = charOf(key);
-        return c === 'y' || c === 'Y' || c === 'n' || c === 'N' || key.key === 'Esc';
+        const q = this.question;
+        if (!q) return false;
+        const k = answerKey(key);
+        return k !== undefined && (k === 'escape' || q.keys.includes(k));
     }
 
-    /** Answer the question with a key: `y` (or `Y`) is yes, anything else
-     * no. Returns whether the key was the answer: `y`, `n` and Esc are;
-     * another key (`:` for `:q!`, say) is left to do what it does. */
+    /** Answer the question with a key: an offered key (or Esc) runs what it
+     * stands for, anything else leaves the question and does what it does
+     * (another key, `:` for `:q!`, say). Returns whether the key answered. */
     answer(key: KeyInput): boolean {
         const q = this.question;
         this.question = undefined;
         this.message = undefined;
-        const c = charOf(key);
+        const k = answerKey(key);
         if (!q) return false;
-        if (c !== 'y' && c !== 'Y') return c === 'n' || c === 'N' || key.key === 'Esc';
+        if (k === undefined || (k !== 'escape' && !q.keys.includes(k))) return false;
         try {
-            q.yes();
+            q.run(k);
         } catch (e) {
             if (!(e instanceof EditorError)) throw e;
             this.setError(e.message);
@@ -348,11 +386,12 @@ export class Editor {
     }
 
     /** Close the active buffer (`:q`), or the window when it is the last one.
-     * With unsaved changes, asks first unless `force` is set. */
+     * With unsaved changes, asks whether to save them first unless `force`
+     * is set. */
     quitBuffer(force: boolean): boolean {
         if (this.closeWindow?.()) return true;
         if (this.isModified() && !force) {
-            this.ask(`Discard changes to "${this.fileName()}"?`, () => this.quitBuffer(true));
+            this.askClose(this.fileName(), undefined, () => this.quitBuffer(true));
             return false;
         }
         if (this.buffers.length === 1) return this.requestQuit(force);

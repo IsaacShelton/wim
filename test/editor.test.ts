@@ -547,11 +547,12 @@ test('multiple buffers', () => {
     // The last buffer asks before its changes are lost.
     ed.handleKeys(parseKeys(':q<CR>'));
     assert.ok(!ed.quitRequested);
-    assert.ok(ed.message!.text.includes('(y/n)'));
-    ed.handleKeys(parseKeys('n'));
-    assert.ok(!ed.quitRequested);
-    ed.handleKeys(parseKeys(':q<CR>y'));
-    assert.ok(ed.quitRequested);
+    assert.ok(ed.message!.text.includes('Save changes'));
+    assert.ok(ed.message!.text.includes('(S/I/C)'));
+    ed.handleKeys(parseKeys('c'));
+    assert.ok(!ed.quitRequested, 'c keeps it');
+    ed.handleKeys(parseKeys(':q<CR>i'));
+    assert.ok(ed.quitRequested, 'i closes it anyway');
     fs.rmSync(dir, { recursive: true });
 });
 
@@ -642,6 +643,48 @@ test('clipboard registers use the system clipboard', () => {
     clipboard.text = 'line\n';
     ed.handleKeys(parseKeys('"+p'));
     assert.equal(ed.buffer.text(), 'foo bar\nline');
+});
+
+test('unnamed put uses the system clipboard by default', () => {
+    const clipboard = new MemoryClipboard();
+    clipboard.text = 'from-system\n';
+    const after = Editor.fromText('foo bar', clipboard);
+    after.handleKeys(parseKeys('p'));
+    assert.equal(after.buffer.text(), 'foo bar\nfrom-system', 'p puts what is on the system clipboard');
+
+    const before = Editor.fromText('foo bar', clipboard);
+    before.handleKeys(parseKeys('P'));
+    assert.equal(before.buffer.text(), 'from-system\nfoo bar', 'P puts the clipboard before the cursor too');
+});
+
+test('naming a register opts out of the system clipboard', () => {
+    const clipboard = new MemoryClipboard();
+    const ed = Editor.fromText('foo bar', clipboard);
+    clipboard.text = 'system\n';
+    ed.handleKeys(parseKeys('"ayiw'));
+    assert.equal(clipboard.text, 'system\n', 'yanking to "a does not overwrite the clipboard');
+    ed.handleKeys(parseKeys('"ap'));
+    assert.equal(ed.buffer.text(), 'ffoooo bar', '"ap reads "a, not the clipboard');
+});
+
+test(':set clipboard= opts out of the system clipboard for unnamed registers', () => {
+    const clipboard = new MemoryClipboard();
+    const ed = Editor.fromText('foo', clipboard);
+    ed.handleKeys(parseKeys(':set clipboard=<CR>'));
+    clipboard.text = 'system\n';
+    ed.handleKeys(parseKeys('p'));
+    assert.equal(ed.buffer.text(), 'foo', 'unnamed put ignores the clipboard when it is off');
+
+    ed.handleKeys(parseKeys('yiw'));
+    clipboard.text = 'still system\n';
+    ed.handleKeys(parseKeys('p'));
+    assert.equal(ed.buffer.text(), 'ffoooo', 'the internal unnamed register is used instead');
+});
+
+test('an unnamed put falls back to internal text only when the clipboard is empty', () => {
+    const ed = Editor.fromText('a\nb', new MemoryClipboard());
+    ed.handleKeys(parseKeys('ddp'));
+    assert.equal(ed.buffer.text(), 'b\na', 'a delete still supplies text for a following p');
 });
 
 test('yanks copy to the clipboard unless yankClipboard is off', () => {

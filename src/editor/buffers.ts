@@ -392,6 +392,20 @@ export function writeAll(ed: Editor): boolean {
     return ok;
 }
 
+/** Write buffer `id` (the active one when undefined) so it can be closed
+ * without losing its changes; reports why and returns false if it can't be
+ * written. */
+export function saveBeforeClose(ed: Editor, id: number | undefined): boolean {
+    if (id === undefined || id === bufferId(ed)) return writeFile(ed, undefined);
+    const st = bufferState(ed, id);
+    if (st === undefined) return false;
+    if (st.filePath === undefined) {
+        ed.setError(`E32: No file name for buffer ${id}`);
+        return false;
+    }
+    return writeBuffer(ed, id);
+}
+
 /** The first buffer with unsaved changes, active buffer first. */
 export function firstModifiedBuffer(ed: Editor): BufferInfo | undefined {
     const list = bufferList(ed);

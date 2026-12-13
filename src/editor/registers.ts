@@ -18,9 +18,15 @@ export function isValidName(c: string): boolean {
 export class Registers {
     private map = new Map<string, Register>();
     private clipboardImpl: Clipboard | undefined;
-    /** Mirror the unnamed register to the system clipboard (`clipboard=unnamed`). */
-    useSystemClipboard = false;
-    /** Copy yanks to the system clipboard (`editor.yankClipboard`). */
+    /** The unnamed register uses the system clipboard for both `y` and `p`
+     * (as with Vim's `clipboard=unnamedplus`): on by default. `:set clipboard=`
+     * opts out and keeps unnamed text in an internal register. */
+    useSystemClipboard = true;
+    /** Also mirror unnamed deletes to the system clipboard
+     * (`clipboard=unnamed`). Off by default: deleting should not clobber what
+     * another application put there. */
+    mirrorDeletesToClipboard = false;
+    /** Copy unnamed yanks to the system clipboard (`editor.yankClipboard`). */
     yankToClipboard = true;
 
     constructor(clipboard?: Clipboard) {
@@ -29,6 +35,10 @@ export class Registers {
 
     get(name?: string): Register | undefined {
         const n = name ?? '"';
+        // Without an explicit register, `p`/`P` (and Visual `p`) take the
+        // system clipboard: an internal register must not hide what other
+        // apps put there. An explicit register (`"ap`, `"0p`, `"+p`, ...) is
+        // still read from that register.
         if (n === '+' || n === '*' || (n === '"' && this.useSystemClipboard)) {
             const reg = this.readClipboard();
             if (reg) return reg;
@@ -71,7 +81,7 @@ export class Registers {
             } else {
                 this.map.set('-', { ...reg });
             }
-            if (this.useSystemClipboard || (op === 'Yank' && this.yankToClipboard)) this.writeClipboard(reg);
+            if (op === 'Yank' ? this.yankToClipboard : this.mirrorDeletesToClipboard) this.writeClipboard(reg);
         }
         this.map.set('"', { ...reg });
     }

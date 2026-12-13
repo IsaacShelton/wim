@@ -203,10 +203,18 @@ export class LspFeatures {
         ed.updateWantCol();
     }
 
+    /** Tell the user on the status line that there is nowhere to jump. Used
+     * by `gr` and every `gd`-style action when the server finds no targets. */
+    private noTargets(title: string): void {
+        this.ed.setMessage(`No ${title.toLowerCase()} found`);
+        this.host.refresh();
+    }
+
     /** Jump straight to a single location, or pick one of several. */
     private jumpOrPick(title: string, targets: Target[]): void {
         if (targets.length === 0) {
-            this.ed.setMessage(`No ${title.toLowerCase()} found`);
+            this.noTargets(title);
+            return;
         } else if (targets.length === 1) {
             this.jump(targets[0]);
         } else {
@@ -247,7 +255,14 @@ export class LspFeatures {
             .request<Location[] | null>('textDocument/references', { ...this.position(h), context: { includeDeclaration: true } })
             .then((result) => {
                 if (this.ed.bufferId() !== h.bufferId) return;
-                this.jumpOrPick('References', targets(result, h.client.encoding));
+                const found = targets(result, h.client.encoding);
+                // `includeDeclaration` puts the word under the cursor in the
+                // list. On its own that is not somewhere to go.
+                const elsewhere = found.filter((t) => {
+                    if (pathFromUri(t.uri) !== h.file) return true;
+                    return posCmp(fromPosition(this.ed.buffer, t.range.start, t.encoding), h.cursor) !== 0;
+                });
+                this.jumpOrPick('References', elsewhere);
             })
             .catch(this.failed(h.client, 'references'));
     }

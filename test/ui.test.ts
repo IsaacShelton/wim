@@ -864,25 +864,37 @@ test('dd in the tree deletes after asking', () => {
     }
 });
 
-test(',x and :q ask before discarding unsaved changes', () => {
-    const h = harness();
-    h.type(':e one<CR>:e two<CR>ichanged<Esc>');
-    assert.equal(h.app.editor.bufferList().length, 2);
-    h.type(',x');
-    assert.match(h.text(), /Discard changes to "two"\? \(y\/n\)/);
-    h.type('n');
-    assert.equal(h.app.editor.bufferList().length, 2, 'n keeps the buffer');
-    assert.equal(h.app.editor.buffer.text(), 'changed');
-    h.type(',xy');
-    assert.equal(h.app.editor.bufferList().length, 1, 'y closes it');
-    // The last buffer: `:q` asks before quitting.
-    h.type('ichanged<Esc>:q<CR>');
-    assert.match(h.text(), /Discard changes/);
-    h.type('<Esc>');
-    assert.ok(!h.quit());
-    // Another key says no, and does what it does.
-    h.type(':q<CR>:q!<CR>');
-    assert.ok(h.quit());
+test(',x and :q ask whether to save unsaved changes', () => {
+    const dir = tempDir('close-save');
+    const cwd = process.cwd();
+    fs.writeFileSync(path.join(dir, 'one'), 'one\n');
+    fs.writeFileSync(path.join(dir, 'two'), 'two\n');
+    process.chdir(dir);
+    try {
+        const h = harness();
+        h.type(':e one<CR>:e two<CR>ichanged<Esc>');
+        assert.equal(h.app.editor.bufferList().length, 2);
+        h.type(',x');
+        assert.match(h.text(), /Save changes to "two"\? \(S\/I\/C\)/);
+        h.type('c');
+        assert.equal(h.app.editor.bufferList().length, 2, 'c keeps the buffer');
+        assert.equal(h.app.editor.buffer.text(), 'ichangedtwo');
+        assert.equal(fs.readFileSync(path.join(dir, 'two'), 'utf8'), 'two\n', 'c writes nothing');
+        h.type(',xs');
+        assert.equal(h.app.editor.bufferList().length, 1, 's saves and closes it');
+        assert.match(fs.readFileSync(path.join(dir, 'two'), 'utf8'), /ichanged/);
+        // The last buffer: `:q` asks before quitting.
+        h.type('ichanged<Esc>:q<CR>');
+        assert.match(h.text(), /Save changes to "one"\? \(S\/I\/C\)/);
+        h.type('<Esc>');
+        assert.ok(!h.quit(), 'Esc cancels');
+        // Another key says nothing, and does what it does.
+        h.type(':q<CR>:q!<CR>');
+        assert.ok(h.quit());
+    } finally {
+        process.chdir(cwd);
+        fs.rmSync(dir, { recursive: true });
+    }
 });
 
 // ----- Key map ---------------------------------------------------------------------
@@ -2436,7 +2448,7 @@ test('a middle click on an editor tab closes it', () => {
     }
 });
 
-test('a middle click on a modified tab asks before discarding', () => {
+test('a middle click on a modified tab asks whether to save it', () => {
     const dir = tempDir('mid-tab-mod');
     const cwd = process.cwd();
     const a = path.join(dir, 'a.txt');
@@ -2458,11 +2470,16 @@ test('a middle click on a modified tab asks before discarding', () => {
         h.send({ t: 'mouse', kind: 'down', x: tabW / 2, y: 10, button: 'middle' });
         // Asked first; nothing closed yet.
         assert.equal(ed.buffers.length, 2);
-        assert.match(ed.message?.text ?? '', /Discard changes/);
-        // Answer yes.
-        h.type('y');
+        assert.match(ed.message?.text ?? '', /Save changes to "a\.txt"\? \(S\/I\/C\)/);
+        // Esc leaves it alone.
+        h.type('<Esc>');
+        assert.equal(ed.buffers.length, 2);
+        // `s` saves the buffer as it closes it.
+        h.send({ t: 'mouse', kind: 'down', x: tabW / 2, y: 10, button: 'middle' });
+        h.type('s');
         assert.equal(ed.buffers.length, 1);
         assert.equal(ed.filePath, b);
+        assert.equal(fs.readFileSync(a, 'utf8'), 'xalpha\n');
     } finally {
         process.chdir(cwd);
         fs.rmSync(dir, { recursive: true });

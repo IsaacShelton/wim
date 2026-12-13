@@ -1753,12 +1753,12 @@ export class WimApp {
     }
 
     /** Close buffer `id` (a middle click on its tab); with unsaved changes
-     * asks first, as `:bd` does. */
+     * asks whether to save them first, as `:bd` does. */
     private closeTab(id: number): void {
         const info = this.editor.bufferList().find((b) => b.id === id);
         if (!info) return;
         if (info.modified) {
-            this.editor.ask(`Discard changes to "${info.name}"?`, () => this.discardTab(id));
+            this.editor.askClose(info.name, id, () => this.discardTab(id));
             return;
         }
         this.discardTab(id);
