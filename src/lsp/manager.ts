@@ -26,6 +26,7 @@ import { CreateFile, DeleteFile, Diagnostic, RenameFile, Severity, TextEdit, Wor
 export interface LspHost {
     /** Repaint after something changed outside of input handling. */
     refresh: () => void;
+    serverEnabled?: (spec: ServerSpec) => boolean;
 }
 
 /** A diagnostic in buffer positions. */
@@ -87,6 +88,7 @@ export class LspManager {
 
     private specFor(file: string): [ServerSpec, string] | undefined {
         for (const spec of this.specs) {
+            if (this.host.serverEnabled?.(spec) === false) continue;
             const languageId = spec.languageId(file);
             if (languageId !== undefined) return [spec, languageId];
         }
@@ -142,12 +144,21 @@ export class LspManager {
     }
 
     /** `:LspRestart`: stop every server; they start again for open files. */
-    restart(): void {
-        for (const c of this.clients) c.stop();
-        this.clients = [];
-        this.docs.clear();
-        this.diagnostics.clear();
-        this.semantic.clear();
+    restart(name?: string): void {
+        const stopped = new Set(this.clients.filter((c) => name === undefined || c.name === name));
+        this.clients = this.clients.filter((c) => !stopped.has(c));
+        for (const [file, doc] of this.docs) {
+            if (!stopped.has(doc.client)) continue;
+            doc.client.didClose(doc.uri);
+            this.docs.delete(file);
+            this.semantic.delete(file);
+            clearTimeout(this.semanticTimers.get(file));
+            this.semanticTimers.delete(file);
+        }
+        for (const [file, entry] of this.diagnostics) {
+            if (stopped.has(entry.client)) this.diagnostics.delete(file);
+        }
+        for (const client of stopped) client.stop();
         this.sync();
     }
 
@@ -291,6 +302,7 @@ export class LspManager {
     // ----- Diagnostics --------------------------------------------------------------------
 
     private setDiagnostics(client: LanguageClient, uri: string, diagnostics: Diagnostic[]): void {
+        if (!this.clients.includes(client)) return;
         const file = pathFromUri(uri);
         if (file === undefined) return;
         if (diagnostics.length === 0) this.diagnostics.delete(file);

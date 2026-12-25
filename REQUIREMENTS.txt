@@ -291,6 +291,9 @@ made where a request was open to interpretation.
      or value; `Type::Ctor` stays a use of a type. `≡`, `∨`, `$` and the
      two-character operators are highlighted, and `Type` capitalizes
      constructors and other types as in the rest of the highlighter.
+12.4 GDScript source files (`.gd`) and Markdown `gdscript` code fences are
+     highlighted, including comments, strings, keywords, built-in types and
+     constants.
 
 
 13. Split windows
@@ -544,3 +547,30 @@ made where a request was open to interpretation.
      interrupt work and resume saved sessions for the project.
 22.3 Use the latest request and model window for context, and show
      five-hour and weekly plan usage and reset times when available.
+22.4 Decided: with codex enabled, OpenCode's ChatGPT models (ids or display
+     names starting with gpt/chatgpt) are left out of the model list; the
+     Codex entries for those models are preferred.
+
+
+23. Background agent sessions
+-----------------------------
+
+23.1 Closing a Wim window with an agent turn in progress or a prompt
+     waiting leaves the same session running. Reopening the project
+     automatically shows the live agent tabs, including pending prompts.
+23.2 Decided: a launch with no path reconnects to the most recently
+     closed window with background work. Keep the panel for 15 minutes
+     after the last turn ends, then rely on the agent's saved history.
+
+
+24. Adept
+---------
+
+24.1 Use Adept 2 syntax and connect to adeptls for .adept files by default.
+     Look for adeptls or adeptlsn under ~/Projects and ~/AdeptProjects and
+     in installed locations. Pass --infrastructure with the installation
+     directory reported by adept --root or configured in adept.infrastructure.
+24.2 Decided: :AdeptMode switches open .adept buffers between Adept 2 and
+     Adept 3. Adept 3 mode disconnects the Adept 2 language server.
+24.3 Set adept.mode for the initial mode and adept.enabled to control
+     the language server in Adept 2 mode.

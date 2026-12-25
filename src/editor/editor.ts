@@ -28,6 +28,7 @@ import { charWidth } from '../textwidth';
 import { lineRows as wrapRows } from './wrap';
 
 export interface Options {
+    adeptMode: 'adept2' | 'adept3';
     number: boolean;
     relativenumber: boolean;
     ignorecase: boolean;
@@ -53,6 +54,7 @@ export interface Options {
 
 export function defaultOptions(): Options {
     return {
+        adeptMode: 'adept2',
         number: true,
         relativenumber: true,
         ignorecase: false,

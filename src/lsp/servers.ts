@@ -1,9 +1,11 @@
 // The language servers Wim knows how to run: which files each one handles,
 // where to find it and which directory it should treat as the project.
 
+import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { expandTilde } from '../paths';
 
 export interface ServerSpec {
     /** The name shown to the user, such as `rust-analyzer`. */
@@ -91,6 +93,40 @@ const RUST_ANALYZER: ServerSpec = {
         }
         return crate;
     },
+};
+
+function adeptInfrastructure(): string | undefined {
+    const build = path.join(os.homedir(), 'Projects', 'Adept', 'build');
+    const compilers = new Set([
+        ...findExecutables('adept'),
+        ...findExecutables('adept', [path.join(build, 'macOS-Release'), path.join(build, 'macOS-Debug')]),
+    ]);
+    for (const compiler of compilers) {
+        const result = spawnSync(compiler, ['--root'], { encoding: 'utf8', timeout: 2000, windowsHide: true });
+        const root = result.stdout?.trim();
+        // Adept 2.8 can print a valid root and then exit with status 1.
+        if ((result.status !== 0 && result.status !== 1) || !root || !path.isAbsolute(root)) continue;
+        if (fs.statSync(path.join(root, 'import'), { throwIfNoEntry: false })?.isDirectory()) return root;
+    }
+    return undefined;
+}
+
+function adeptCommands(infrastructure?: string): ServerCommand[] {
+    const dirs = ['Projects', 'AdeptProjects'].flatMap((parent) => {
+        const checkout = path.join(os.homedir(), parent, 'AdeptLSP');
+        return [checkout, path.join(checkout, 'bin'), path.join(checkout, 'target', 'release'), path.join(checkout, 'target', 'debug')];
+    });
+    const servers = ['adeptls', 'adeptlsn'].flatMap((name) => findExecutables(name, dirs));
+    if (servers.length === 0) return [];
+    const root = infrastructure === undefined ? adeptInfrastructure() : path.resolve(expandTilde(infrastructure));
+    return root === undefined ? [] : servers.map((command) => ({ command, args: ['--infrastructure', root] }));
+}
+
+export const ADEPT_LS: ServerSpec = {
+    name: 'adeptls',
+    languageId: (file) => (extension(file) === 'adept' ? 'adept' : undefined),
+    commands: () => adeptCommands(),
+    root: (file) => findUp(file, ['.git', 'adept.json']) ?? path.dirname(file),
 };
 
 function isCargoWorkspace(dir: string): boolean {
@@ -232,6 +268,7 @@ const PYLSP: ServerSpec = {
     },
 };
 
-export function defaultServers(): ServerSpec[] {
-    return [RUST_ANALYZER, TYPESCRIPT, PYLSP, HTML_SERVER, CSS_SERVER];
+export function defaultServers(adeptRoot?: string): ServerSpec[] {
+    const adept = adeptRoot === undefined ? ADEPT_LS : { ...ADEPT_LS, commands: () => adeptCommands(adeptRoot) };
+    return [RUST_ANALYZER, adept, TYPESCRIPT, PYLSP, HTML_SERVER, CSS_SERVER];
 }

@@ -64,6 +64,15 @@ export interface ModelChoice {
     description: string;
 }
 
+/** OpenCode can expose OpenAI's ChatGPT models under its own provider, as
+ * `openai/gpt-…` or bare `gpt-…`. When Codex is enabled, prefer the Codex
+ * entries for those same ChatGPT models, so OpenCode's copies are left out
+ * of the model list. */
+function isChatGptModel(model: ModelChoice): boolean {
+    const id = model.resolvedModel ?? model.value.split('/').pop() ?? model.value;
+    return /^(?:gpt|chatgpt)/i.test(id) || /^(?:gpt|chatgpt)/i.test(model.displayName);
+}
+
 const NONE: PanelAction = { t: 'None' };
 /** Rows the prompt grows to before it scrolls. */
 const INPUT_ROWS = 8;
@@ -403,6 +412,37 @@ export class AgentPanel {
 
     constructor(private readonly opts: PanelOptions) {}
 
+    /** A turn or prompt still needs its original process. */
+    get active(): boolean {
+        return this.sessions.some((s) => s.running || s.prompt !== undefined);
+    }
+
+    /** Drop the old window's callbacks while the agents keep working. */
+    detachWindow(): void {
+        this.selectActiveTab();
+        this.closeWarned = false;
+        this.pendingG = false;
+        this.setWindow({ refresh: () => {}, onFiles: () => {} });
+    }
+
+    setWindow(callbacks: Pick<PanelOptions, 'refresh' | 'onFiles' | 'openUrl' | 'smoothScroll'>): void {
+        this.opts.refresh = callbacks.refresh;
+        this.opts.onFiles = callbacks.onFiles;
+        this.opts.openUrl = callbacks.openUrl;
+        this.opts.smoothScroll = callbacks.smoothScroll;
+    }
+
+    reopenWindow(): void {
+        this.selectActiveTab();
+        this.open();
+    }
+
+    private selectActiveTab(): void {
+        if (this.session?.running || this.session?.prompt) return;
+        const active = this.sessions.findIndex((s) => s.running || s.prompt !== undefined);
+        if (active !== -1) this.current = active;
+    }
+
     get session(): AgentSession | undefined {
         return this.sessions[this.current];
     }
@@ -504,7 +544,7 @@ export class AgentPanel {
             currentCwd: this.opts.cwd,
             resume,
             onChange: () => this.changed(),
-            onFiles: this.opts.onFiles,
+            onFiles: (paths) => this.opts.onFiles(paths),
         });
     }
 
@@ -768,6 +808,10 @@ export class AgentPanel {
             else this.message = "The agent isn't working on anything";
             return NONE;
         }
+        if (key.ctrl && key.key === 'c' && s.prompt?.t === 'Question') {
+            s.dismiss();
+            return NONE;
+        }
         // Ctrl+h goes to the editor from either mode, the prompt too (the
         // panel is the rightmost window, so Ctrl+l stays).
         if (key.ctrl && key.key === 'h') return { t: 'FocusEditor' };
@@ -853,7 +897,7 @@ export class AgentPanel {
         const c = charOf(key);
         const ctrl = key.ctrl ? key.key : undefined;
         if (key.key === 'Esc') {
-            s.dismiss();
+            if (p.t === 'Permission') s.dismiss();
         } else if (c === 'j' || key.key === 'Down' || ctrl === 'n') {
             v.selected = (v.selected + 1) % count;
         } else if (c === 'k' || key.key === 'Up' || ctrl === 'p') {
@@ -1360,8 +1404,8 @@ export class AgentPanel {
     }
 
     private modelLabel(s: AgentSession): string {
-        if (s.model !== undefined) return this.modelName(s.model, s.backend.id);
-        if (s.activeModel !== undefined) return this.modelName(s.activeModel, s.backend.id);
+        const id = s.model ?? s.activeModel;
+        if (id !== undefined) return `${this.modelName(id, s.backend.id)} (${s.backend.label})`;
         return 'Default model';
     }
 
@@ -1426,6 +1470,7 @@ export class AgentPanel {
         this.modelsIncomplete = false;
         this.askingModels.clear();
         this.partialModels = [];
+        const codexEnabled = this.opts.backends.some((backend) => backend.id === 'codex');
         for (const backend of this.opts.backends) this.askingModels.add(backend.id);
         const lists = await Promise.all(
             this.opts.backends.map(async (backend): Promise<ModelChoice[]> => {
@@ -1437,8 +1482,11 @@ export class AgentPanel {
                         resolvedModel: m.resolvedModel,
                         displayName: m.displayName,
                         description: m.description,
-                    }));
-                    if (choices.length === 0) this.modelsIncomplete = true;
+                    })).filter((model) => !codexEnabled || backend.id !== 'opencode' || !isChatGptModel(model));
+                    // A backend that answered with models is complete even if
+                    // the Codex preference left none of them (all of
+                    // OpenCode's models were ChatGPT models).
+                    if (models.length === 0) this.modelsIncomplete = true;
                     this.partialModels.push(...choices);
                     return choices;
                 } catch (e) {
@@ -1473,9 +1521,14 @@ export class AgentPanel {
         const fill = (models: ModelChoice[]): void => {
             const missing = this.opts.backends.filter(b => this.modelErrors.has(b.id));
             if (missing.length) picker.title = `Model · Unavailable: ${missing.map(b => b.label).join(', ')} (reopen to retry)`;
+            // Prefer one exact entry. A backend can list several aliases for
+            // the same resolved model, but only one choice is selected.
+            const selected = s.model ?? s.activeModel;
+            const exact = selected === undefined ? [] : models.filter((m) => m.backend === s.backend.id && m.value === selected);
+            const resolved = exact.length || selected === undefined ? [] : models.filter((m) => m.backend === s.backend.id && m.resolvedModel === selected);
+            const currentChoice = exact[0] ?? resolved[0];
             const current = (m: ModelChoice): boolean =>
-                m.backend === s.backend.id &&
-                (m.value === s.model || m.resolvedModel === s.model || m.resolvedModel === s.activeModel || m.value === s.activeModel || (s.model === undefined && m.value === 'default'));
+                m === currentChoice || (selected === undefined && m.backend === s.backend.id && m.value === 'default');
             picker.setItems(
                 models.map((m) => ({
                     label: this.opts.backends.length > 1 ? `${m.displayName} (${this.backendById(m.backend)?.label ?? m.backend})` : m.displayName,
@@ -1516,13 +1569,14 @@ export class AgentPanel {
     }
 
     private effortPicker(s: AgentSession): PanelAction {
-        const levels = [undefined, ...EFFORTS];
+        const codex = s.backend.id === 'codex';
+        const levels = codex ? [undefined, 'low', 'medium', 'high', 'xhigh'] as const : [undefined, ...EFFORTS];
         const items = levels.map((e) => ({
-            label: e ?? 'default',
-            detail: e === s.effort ? '(current)' : e === undefined ? "The model's own" : '',
+            label: e === 'xhigh' ? 'extra high' : e ?? 'default',
+            detail: (e === s.effort || (codex && e === 'xhigh' && s.effort === 'max')) ? '(current)' : e === undefined ? (codex ? "The model's default reasoning effort" : "The model's own") : '',
             value: e,
         }));
-        return { t: 'Picker', picker: new Picker('Effort', (e) => s.setEffort(e), { items }) as unknown as Picker<never> };
+        return { t: 'Picker', picker: new Picker(codex ? 'Reasoning Effort' : 'Effort', (e) => s.setEffort(e), { items }) as unknown as Picker<never> };
     }
 
     // ----- Mouse ---------------------------------------------------------------------
@@ -1578,6 +1632,17 @@ export class AgentPanel {
                 break;
         }
         return NONE;
+    }
+
+    /** Highlight the option under the pointer while an agent question is
+     * open. The hit boxes come from the last painted prompt rows. */
+    mouseMove(x: number, y: number): void {
+        const s = this.session;
+        if (s?.prompt?.t !== 'Question') return;
+        const hit = this.hits.find(([box, item]) => item.t === 'Choice' && contains(box, x, y))?.[1];
+        if (!hit || hit.t !== 'Choice' || hit.index === this.promptView.selected) return;
+        this.promptView.selected = hit.index;
+        this.opts.refresh();
     }
 
     // ----- Painting ------------------------------------------------------------------
@@ -1692,7 +1757,8 @@ export class AgentPanel {
         top.part(s.preset ?? 'no preset', presetColor(s.preset), { t: 'Preset' });
         top.part(this.modelLabel(s), theme.FG, { t: 'Model' });
         top.part(modeLabel(s.mode), modeColor(s.mode), { t: 'Mode' });
-        top.part(s.effort ?? 'effort', s.effort ? theme.FG : theme.COMMENT, { t: 'Effort' });
+        const effort = s.backend.id === 'codex' && s.effort === 'max' ? 'extra high' : s.effort;
+        top.part(effort ?? (s.backend.id === 'codex' ? 'reasoning effort' : 'effort'), effort ? theme.FG : theme.COMMENT, { t: 'Effort' });
 
         const bottom = row(y + lh);
         const ctx = s.context;
@@ -1709,6 +1775,17 @@ export class AgentPanel {
         if (limit && bottom.room() > METER_COLS + 12) {
             const percent = Math.round(limit.utilization);
             bottom.part(`${percent}% ${limit.label}`, contextColor(percent), { t: 'Usage' }, percent);
+            if (s.backend.id === 'codex') {
+                const limits = s.usage?.rate_limits;
+                const parts: string[] = [];
+                for (const [label, resetsAt] of [['5h', limits?.five_hour?.resets_at], ['7d', limits?.seven_day?.resets_at]] as Array<[string, string | null | undefined]>) {
+                    const resets = resetsAt ? Date.parse(resetsAt) : NaN;
+                    if (!Number.isFinite(resets)) continue;
+                    parts.push(resets > now ? `${label} in ${until(resets, now)}` : `${label} reset`);
+                }
+                const text = parts.join(', ');
+                if (text && bottom.room() > width(text) + 3) bottom.part(text, theme.COMMENT, { t: 'Usage' });
+            }
         }
         if (s.balance && bottom.room() > 14) {
             bottom.part(`balance ${money(s.balance.available, s.balance.currency)}`, theme.STRING, { t: 'Usage' });

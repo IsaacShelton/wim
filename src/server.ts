@@ -136,11 +136,13 @@ export interface ServerOptions {
 export interface Server {
     /** The page's address, including the session token. */
     url: string;
+    /** Invalidate the previous window's page and connection credentials. */
+    renewUrl(): string;
     close(): void;
 }
 
 export function startServer(opts: ServerOptions): Promise<Server> {
-    const token = randomBytes(18).toString('base64url');
+    let token = randomBytes(18).toString('base64url');
     const clientScript = path.join(__dirname, '..', 'web', 'ui', 'client.js');
     let host = '';
 
@@ -228,7 +230,11 @@ export function startServer(opts: ServerOptions): Promise<Server> {
             }
             host = `127.0.0.1:${address.port}`;
             resolve({
-                url: `http://${host}/?t=${token}`,
+                get url() { return `http://${host}/?t=${token}`; },
+                renewUrl() {
+                    token = randomBytes(18).toString('base64url');
+                    return `http://${host}/?t=${token}`;
+                },
                 close: () => {
                     server.closeAllConnections();
                     server.close();

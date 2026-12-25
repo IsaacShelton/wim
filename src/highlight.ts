@@ -174,6 +174,20 @@ export const PYTHON: Language = {
     tripleQuotes: true,
 };
 
+export const GDSCRIPT: Language = {
+    ...BASE,
+    name: 'gdscript',
+    keywords: words(`and as assert await break class class_name const extends enum export func if elif else in is match
+        namespace not or pass preload return self signal static super trait var while yield`),
+    types: words(`Array Dictionary bool Callable Color float int Node Object PackedByteArray PackedFloat32Array
+        PackedFloat64Array PackedInt32Array PackedInt64Array PackedStringArray PackedVector2Array PackedVector3Array
+        RID Signal String StringName Variant Vector2 Vector2i Vector3 Vector3i void`),
+    constants: words('true false null PI TAU INF NAN'),
+    lineComments: ['#'],
+    quotes: ['"', "'"],
+    tripleQuotes: true,
+};
+
 export const GO: Language = {
     ...BASE,
     name: 'go',
@@ -252,6 +266,39 @@ export const ACE: Language = {
     quotes: ['"'],
 };
 
+/** Adept 2.x syntax. Its declarations and type system differ from Adept 3. */
+export const ADEPT2: Language = {
+    ...BASE,
+    name: 'adept2',
+    keywords: words(`POD alias and as at break case cast continue def default defer delete each else enum
+        external fallthrough for foreign func funcptr global if import in inout new or out packed private
+        public repeat return sizeof static stdcall struct switch typeinfo unless until while va_start va_end
+        va_copy va_arg verbatim void union exhaustive const define namespace using implicit pragma elif
+        llvm_asm embed typenameof alignof record constructor class virtual override volatile`),
+    types: words(`bool byte ubyte short ushort int uint long ulong usize successful float double ptr String
+        List Array VariadicArray InitializerList Vector2f Vector3f Matrix4f AABB TypeInfo FILE va_list`),
+    constants: words('true false null undef this it idx'),
+    lineComments: ['//'],
+    blockComment: ['/*', '*/'],
+    quotes: ['"', "'"],
+};
+
+/** Adept 3 syntax, also used by the historical `.adept` file extension. */
+export const ADEPT3: Language = {
+    ...BASE,
+    name: 'adept3',
+    keywords: words(`fn Fn struct enum return if else unless for while until continue goto linkset func typealias
+        union define when pragma pub trait given is impl interface namespace mod mut match asto`),
+    types: words(`Type Void Nat SNat Fin Bool Char UChar SChar Short UShort Int UInt Long ULong U8 U16 U32 U64
+        I8 I16 I32 I64 Ptr PtrConst Ref RefMut Double Float USize SSize SideEffect bool char uchar schar
+        short ushort int uint long ulong longlong ulonglong float double void u8 u16 u32 u64 i8 i16 i32 i64
+        f32 f64 ptr ptr_const ptr_mut deref deref_const deref_mut refer`),
+    constants: words('true false null undef this it idx Pure Hang Io zeroed'),
+    lineComments: ['//'],
+    blockComment: ['/*', '*/'],
+    quotes: ['"', "'"],
+};
+
 export const HTML: Language = {
     ...BASE,
     name: 'html',
@@ -280,6 +327,7 @@ for (const [lang, exts] of [
     [C, 'c h cc cpp cxx hpp hh m mm'],
     [JS, 'js jsx ts tsx mjs cjs'],
     [PYTHON, 'py pyi'],
+    [GDSCRIPT, 'gd'],
     [GO, 'go'],
     [JAVA, 'java kt kts scala cs swift dart'],
     [SHELL, 'sh bash zsh fish'],
@@ -288,16 +336,19 @@ for (const [lang, exts] of [
     [LUA, 'lua'],
     [MARKDOWN, 'md markdown mdx'],
     [ACE, 'ace'],
+    [ADEPT2, 'adept adept2'],
+    [ADEPT3, 'adept3'],
     [HTML, 'html htm xhtml'],
     [CSS, 'css'],
 ] as const) {
     for (const ext of words(exts)) BY_EXTENSION.set(ext, lang);
 }
 
-export function detect(p: string | undefined): Language | undefined {
+export function detect(p: string | undefined, adeptMode: 'adept2' | 'adept3' = 'adept2'): Language | undefined {
     if (p === undefined) return undefined;
     const name = path.basename(p).toLowerCase();
     if (['makefile', 'dockerfile', '.bashrc', '.zshrc', '.profile'].includes(name)) return SHELL;
+    if (name.endsWith('.adept')) return adeptMode === 'adept2' ? ADEPT2 : ADEPT3;
     const dot = name.lastIndexOf('.');
     return dot > 0 ? BY_EXTENSION.get(name.slice(dot + 1)) : undefined;
 }
@@ -311,6 +362,7 @@ const FENCE_EXTENSIONS: Record<string, string> = {
     typescriptreact: 'tsx',
     javascriptreact: 'jsx',
     python: 'py',
+    gdscript: 'gd',
     shell: 'sh',
     bash: 'sh',
     console: 'sh',

@@ -3,8 +3,9 @@
 // through the window logic against a small fake server.
 
 import assert from 'node:assert/strict';
+import childProcess from 'node:child_process';
 import * as fs from 'node:fs';
-import * as os from 'node:os';
+import os from 'node:os';
 import * as path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
@@ -16,7 +17,7 @@ import { parseKeys } from '../src/editor/keys';
 import { fuzzyScore } from '../src/fuzzy';
 import { markdownLines } from '../src/lsp/markdown';
 import { RpcConnection } from '../src/lsp/rpc';
-import { ServerSpec, defaultServers } from '../src/lsp/servers';
+import { ADEPT_LS, ServerSpec, defaultServers } from '../src/lsp/servers';
 import { applyTextEdits, fromCharacter, snippetText, toCharacter } from '../src/lsp/text';
 import { DrawCmd } from '../src/protocol';
 
@@ -310,15 +311,15 @@ interface LspHarness {
     done: () => void;
 }
 
-function lspHarness(content: string): LspHarness {
+function lspHarness(content: string, adept = false): LspHarness {
     const dir = tempDir('lsp');
     const script = path.join(dir, 'server.js');
     fs.writeFileSync(script, FAKE_SERVER);
-    const file = path.join(dir, 'main.rs');
+    const file = path.join(dir, adept ? 'main.adept' : 'main.rs');
     fs.writeFileSync(file, content);
     const spec: ServerSpec = {
-        name: 'fake-ls',
-        languageId: (f) => (f.endsWith('.rs') ? 'rust' : undefined),
+        name: adept ? 'adeptls' : 'fake-ls',
+        languageId: (f) => (adept ? 'adept' : f.endsWith('.rs') ? 'rust' : undefined),
         commands: () => [{ command: process.execPath, args: [script] }],
         root: (f) => path.dirname(f),
     };
@@ -799,5 +800,45 @@ process.stdin.on('data',(chunk)=>{input=Buffer.concat([input,chunk]);for(;;){con
         app.dispose();
         process.chdir(cwd);
         fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('Adept launches with its compiler root even when adept --root exits 1', (t) => {
+    const home = tempDir('adept-root');
+    t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+    const installation = path.join(home, 'Projects', 'Adept', 'build', 'macOS-Release');
+    const checkout = path.join(home, 'AdeptProjects', 'AdeptLSP');
+    fs.mkdirSync(path.join(installation, 'import'), { recursive: true });
+    fs.mkdirSync(checkout, { recursive: true });
+    const suffix = process.platform === 'win32' ? '.exe' : '';
+    const compiler = path.join(installation, 'adept' + suffix);
+    const server = path.join(checkout, 'adeptls' + suffix);
+    fs.writeFileSync(compiler, '', { mode: 0o700 });
+    fs.writeFileSync(server, '', { mode: 0o700 });
+    t.mock.method(os, 'homedir', () => home);
+    t.mock.method(childProcess, 'spawnSync', (command: string, args: string[]) => {
+        assert.deepEqual(args, ['--root']);
+        return command === compiler ? { status: 1, stdout: installation + '\n' } : { status: 1, stdout: '' };
+    });
+    assert.deepEqual(ADEPT_LS.commands(checkout)[0], { command: server, args: ['--infrastructure', installation] });
+    const override = path.join(home, 'Adept SDK');
+    const configured = defaultServers(override).find((spec) => spec.name === ADEPT_LS.name)!;
+    assert.deepEqual(configured.commands(checkout)[0], { command: server, args: ['--infrastructure', override] });
+});
+
+test('Adept mode switches syntax and reconnects open documents', async () => {
+    const h = lspHarness('bad', true);
+    try {
+        const running = () => h.app.lsp.clientFor(h.file)?.state === 'running';
+        await h.until('Adept server', running);
+        const first = h.app.lsp.clientFor(h.file);
+        h.type(':AdeptMode adept3<CR>');
+        assert.equal(h.app.editor.options.adeptMode, 'adept3');
+        assert.equal(h.app.lsp.clientFor(h.file), undefined);
+        h.type(':AdeptMode adept2<CR>');
+        await h.until('reconnected Adept server', running);
+        assert.notEqual(h.app.lsp.clientFor(h.file), first);
+    } finally {
+        h.done();
     }
 });

@@ -115,7 +115,7 @@ function childHandle(kind: 'webkit' | 'chromium', child: ChildProcess, cleanup =
  * native app, when that is what is showing Wim, starts another instance of
  * itself instead; see `openHost`.) */
 function startWim(kind: Exclude<WindowKind, 'auto' | 'host'>, project?: string, file?: string): Promise<boolean> {
-    const args = [process.argv[1], `--window=${kind}`];
+    const args = [process.argv[1], `--window=${kind}`, '--new-window'];
     if (file !== undefined) args.push(`--file=${file}`);
     // `--` keeps a folder that starts with a dash from being read as an
     // option.

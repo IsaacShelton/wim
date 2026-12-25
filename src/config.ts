@@ -35,6 +35,14 @@ export interface Abbreviations {
 
 export interface Config {
     theme: ThemeName;
+    adept: {
+        /** Whether Wim starts the Adept 2 language server for `.adept` files. */
+        enabled: boolean;
+        /** The syntax/highlighting source used for `.adept` files. */
+        mode: 'adept2' | 'adept3';
+        /** The compiler installation directory, if automatic discovery is unsuitable. */
+        infrastructure?: string;
+    };
     claude: {
         /** Whether Wim connects to Claude Code at all. */
         enabled: boolean;
@@ -80,6 +88,7 @@ export interface Config {
 
 export const DEFAULT_CONFIG: Config = {
     theme: 'onedark',
+    adept: { enabled: true, mode: 'adept2' },
     claude: {
         enabled: false,
         presets: {
@@ -178,6 +187,24 @@ export function parseConfig(text: string): { config: Config; warnings: string[] 
     if (root.theme !== undefined) {
         if (typeof root.theme === 'string' && isThemeName(root.theme)) config.theme = root.theme;
         else warn('theme', '"onedark" or "nord"');
+    }
+
+    const adept = root.adept;
+    if (adept !== undefined && !isObject(adept)) {
+        warn('adept', 'an object');
+    } else if (adept) {
+        if (adept.enabled !== undefined) {
+            if (typeof adept.enabled === 'boolean') config.adept.enabled = adept.enabled;
+            else warn('adept.enabled', 'true or false');
+        }
+        if (adept.mode !== undefined) {
+            if (adept.mode === 'adept2' || adept.mode === 'adept3') config.adept.mode = adept.mode;
+            else warn('adept.mode', '"adept2" or "adept3"');
+        }
+        if (adept.infrastructure !== undefined) {
+            if (typeof adept.infrastructure === 'string' && adept.infrastructure.trim() !== '') config.adept.infrastructure = adept.infrastructure;
+            else warn('adept.infrastructure', 'a non-empty path');
+        }
     }
 
     const claude = root.claude;

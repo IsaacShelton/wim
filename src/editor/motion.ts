@@ -384,7 +384,7 @@ export function evalMotion(
                 const line = Math.max(Math.ceil((Math.min(count, 100) * buf.lineCount()) / 100) - 1, 0);
                 return target(firstNonBlank(line), 'Linewise');
             }
-            const p = matchingPair(buf, cur, highlight.detect(ed.filePath));
+            const p = matchingPair(buf, cur, highlight.detect(ed.filePath, ed.options.adeptMode));
             return p && target(p, 'Inclusive');
         }
         case 'ParagraphForward': {

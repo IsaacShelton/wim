@@ -95,6 +95,22 @@ function title(thread: Json): string {
     return thread.name || thread.preview || thread.id;
 }
 
+/** The panel's permission choices, expressed as Codex's approval and sandbox
+ * policies. Approval and sandbox are separate: `never` alone doesn't grant
+ * access outside the sandbox. */
+export function permissionsForMode(mode: PermissionMode, cwd: string): { approvalPolicy: string; sandboxPolicy: Json } {
+    if (mode === 'bypassPermissions') {
+        return { approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' } };
+    }
+    if (mode === 'acceptEdits') {
+        return { approvalPolicy: 'on-request', sandboxPolicy: { type: 'workspaceWrite', writableRoots: [cwd], networkAccess: false } };
+    }
+    if (mode === 'plan' || mode === 'dontAsk') {
+        return { approvalPolicy: 'never', sandboxPolicy: { type: 'readOnly', networkAccess: false } };
+    }
+    return { approvalPolicy: 'on-request', sandboxPolicy: { type: 'readOnly', networkAccess: false } };
+}
+
 // Use the same translation for replay and completed items in a live turn.
 function messages(item: Json): HistoryMessage[] {
     const message = (type: HistoryMessage['type'], content: unknown) => ({ type, message: { role: type, content }, parentToolUseId: null });
@@ -224,12 +240,7 @@ class CodexQuery implements AgentQuery {
             const input = blocks.map((b: Json) => b.type === 'image'
                 ? { type: 'image', url: `data:${b.source.media_type};base64,${b.source.data}` }
                 : { type: 'text', text: b.text, text_elements: [] });
-            const bypass = this.mode === 'bypassPermissions';
-            const writable = this.mode === 'acceptEdits';
-            const approvalPolicy = bypass || this.mode === 'plan' || this.mode === 'dontAsk' ? 'never' : 'on-request';
-            const sandboxPolicy = bypass ? { type: 'dangerFullAccess' }
-                : writable ? { type: 'workspaceWrite', writableRoots: [this.opts.cwd], networkAccess: false }
-                : { type: 'readOnly', networkAccess: false };
+            const { approvalPolicy, sandboxPolicy } = permissionsForMode(this.mode, this.opts.cwd);
             const done = new Promise<void>(resolve => { this.finish = resolve; });
             try {
                 const { turn } = await this.server.call('turn/start', {

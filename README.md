@@ -128,6 +128,9 @@ The defaults are the same eight: `\forall` → ∀, `\exists` → ∃, `\to` →
 | `codex.enabled` | Enable Codex through the optional local `codex` CLI (default `false`). |
 | `opencode.enabled` | Whether Wim connects to OpenCode too (default `false`). With it on, the model picker lists OpenCode's models alongside Claude Code's; a Claude model appears under both agents, and picking one chooses which runs it |
 | `terminal.shell` | The shell the terminal runs (default `zsh`, or `powershell.exe` on Windows) |
+| `adept.enabled` | `true` | Connect to the Adept language server in Adept 2 mode. |
+| `adept.infrastructure` | Automatic | Override the Adept compiler installation directory passed to the language server. |
+| `adept.mode` | `"adept2"` | Initial syntax mode for `.adept` files. Set to `"adept3"` for Adept 3. |
 | `editor.smoothCaret` | Whether the caret glides quickly to where it moves instead of jumping (default `false`) |
 | `editor.wrap` | Whether long lines wrap onto several rows instead of scrolling sideways (default `false`) |
 | `editor.context` | Whether the lines the cursor is inside show at the top of the view once they have scrolled above it (default `true`) |
@@ -148,7 +151,7 @@ The defaults are the same eight: `\forall` → ∀, `\exists` → ∃, `\to` →
 | `src/editor/ex.ts` | `:` commands |
 | `src/editor/search.ts` | Translates Vim regex syntax to JavaScript regular expressions |
 | `src/editor/abbreviations.ts` | The abbreviations for unicode characters: while typing in Insert or Replace mode, an abbreviation is replaced by the symbol it stands for |
-| `src/highlight.ts` | Syntax highlighting for Rust, C/C++, JS/TS, Python, Go, Java-likes, shell, Lua, JSON, config files and Ace (`.ace`) |
+| `src/highlight.ts` | Syntax highlighting for Rust, C/C++, JS/TS, Python, GDScript, Go, Java-likes, shell, Lua, JSON, config files and Ace (`.ace`) |
 | `src/filetree.ts` | The sidebar file tree |
 | `src/keymap.ts` | Key mappings translated from `~/.config/nvim/init.lua` |
 | `src/icons.ts` | File icons, generated from nvim-web-devicons plus `~/.config/nvim/lua/dev_icons.lua` |
@@ -315,6 +318,17 @@ the same project share one server.
 - Other uses of the symbol under the cursor are highlighted once the cursor rests (250 ms).
 - Edits to files that aren't open (from a rename, say) go into background buffers, left
   unsaved; `:wa` saves them.
+For `.adept` files, `:AdeptMode adept2` selects Adept 2 highlighting and starts the
+language server when enabled. `:AdeptMode adept3` selects Adept 3 highlighting and
+disconnects the server. The switch applies to all open `.adept` buffers in the
+window. Run `:AdeptMode` to see the current mode. Wim looks for `adeptls` and
+`adeptlsn` in `~/Projects/AdeptLSP` and `~/AdeptProjects/AdeptLSP`, including
+their `bin`, `target/release` and `target/debug` directories, and through its
+usual Mason and PATH lookup. It passes `--infrastructure` with the directory
+reported by `adept --root`. It looks for the compiler on PATH and in the
+standard macOS build folders under `~/Projects/Adept`. Set `adept.infrastructure`
+to use a specific installation directory.
+
 - `:LspInfo` shows the running servers; `:LspRestart` restarts them.
 
 ## Images
@@ -414,6 +428,9 @@ Wim also checks the CLI bundled with ChatGPT or Codex in `/Applications`. Sign i
 panel's Normal mode to pick a Codex model. To use Codex's own default model when it
 is the only enabled agent, set `claude.defaultPreset` to `null`. Wim loads the adapter
 only when enabled and needs no OpenAI npm package.
+When Codex is enabled, OpenCode's ChatGPT models (any model whose id or name starts
+with `GPT` or `chatgpt`) are not listed in the model picker; the Codex entries for
+those models are used instead.
 
 Codex starts read-only and can request approval for commands and file changes.
 Accept edits allows workspace writes. Plan and Don't ask stay read-only without
@@ -439,6 +456,13 @@ from its model: `m` lists the models from all enabled agents, with the agent nam
 when the agent changes), as does a preset whose model belongs to another agent. Its process starts with the first message. Several can be open at once,
 as tabs along the top of the panel; sessions are saved by their agent as usual, so any of them
 (from Wim or the terminal) can be resumed with its history.
+
+If you close the window while an agent started in Wim is working or waiting for an answer,
+the session continues in the background. Reopen the same project to see the live sessions
+and answer any pending prompts. Opening Wim without a path reconnects to the most recently
+closed window with background work. If the work finishes while the window is closed, the
+live panel remains available for 15 minutes. After that, press `s` to open the agent's saved
+conversation.
 
 The conversation shows messages, replies (Markdown, with highlighted code), thinking, and
 tool calls with a line or two of their results (a diff for edits); replies stream in, with a

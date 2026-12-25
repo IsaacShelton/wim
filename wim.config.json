@@ -1,5 +1,6 @@
 {
     "theme": "nord",
+    "adept": { "enabled": true, "mode": "adept2" },
     "claude": {
         "enabled": true,
         "presets": {

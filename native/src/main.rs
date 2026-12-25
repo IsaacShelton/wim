@@ -247,12 +247,12 @@ fn run_editor(app: Receiver<AppHandle>, editor: Arc<Editor>, args: Vec<OsString>
                 let _ = window.set_focus();
             }
             FromEditor::NewWindow => {
-                launch_new_window(&[]);
+                launch_new_window(&[OsString::from("--new-window")]);
             }
             FromEditor::Reopen { path, file } => {
                 // The arguments for the new app: the project folder, then the
                 // file to open in it, as `wim --file=FILE DIR` takes them.
-                let mut reopen = Vec::new();
+                let mut reopen = vec![OsString::from("--new-window")];
                 if let Some(file) = file {
                     reopen.push(OsString::from(format!("--file={file}")));
                 }
@@ -298,7 +298,7 @@ fn run_editor(app: Receiver<AppHandle>, editor: Arc<Editor>, args: Vec<OsString>
 /// own editor. Started from the terminal, it inherits the folder to start in;
 /// from the Finder or Dock, it starts in the home directory, as the first one
 /// did. `args` follows the window: a reopened one says which project and file
-/// to open; a new one passes none. Returns whether it started. */
+/// to open. Both commands ask for a separate editor. Returns whether it started. */
 fn launch_new_window(args: &[OsString]) -> bool {
     let exe = match env::current_exe() {
         Ok(exe) => exe,

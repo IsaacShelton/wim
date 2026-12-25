@@ -227,6 +227,44 @@ class FakeOpenCodeBackend extends FakeBackend {
         return Promise.resolve([
             { value: 'anthropic/claude-opus-5-5', resolvedModel: 'claude-opus-5-5', displayName: 'Opus 5.5', description: 'anthropic' },
             { value: 'openai/gpt-6', resolvedModel: 'gpt-6', displayName: 'GPT-6', description: 'openai' },
+            { value: 'openai/gpt-6-luna', resolvedModel: 'gpt-6-luna', displayName: 'GPT-6-Luna', description: 'openai' },
+        ]);
+    }
+}
+
+class FakeCodexBackend extends FakeBackend {
+    override readonly id = 'codex';
+    override readonly label = 'Codex';
+
+    override models(): Promise<ModelInfo[]> {
+        return Promise.resolve([
+            { value: 'gpt-6-luna', displayName: 'GPT-6-Luna', description: 'Codex model' },
+        ]);
+    }
+}
+
+/** OpenCode's fake that lists a bare GPT model, with no `openai/` provider
+ * prefix, plus a model of its own. */
+class FakeOpenCodeBareGptBackend extends FakeBackend {
+    override readonly id = 'opencode';
+    override readonly label = 'OpenCode';
+
+    override models(): Promise<ModelInfo[]> {
+        return Promise.resolve([
+            { value: 'gpt-6-pro', displayName: 'GPT-6-Pro', description: 'openai' },
+            { value: 'anthropic/claude-sonnet-4-5', resolvedModel: 'claude-sonnet-4-5', displayName: 'Sonnet 4.5', description: 'anthropic' },
+        ]);
+    }
+}
+
+/** OpenCode's fake that lists only ChatGPT models. */
+class FakeOpenCodeChatGptOnlyBackend extends FakeBackend {
+    override readonly id = 'opencode';
+    override readonly label = 'OpenCode';
+
+    override models(): Promise<ModelInfo[]> {
+        return Promise.resolve([
+            { value: 'openai/gpt-6', resolvedModel: 'gpt-6', displayName: 'GPT-6', description: 'openai' },
         ]);
     }
 }
@@ -269,7 +307,10 @@ interface Harness {
     last: () => DrawCmd[];
 }
 
-function harness(file?: string, extra: AgentBackend[] = [], claude: Partial<Config['claude']> = {}): Harness {
+function harness(
+    file?: string, extra: AgentBackend[] = [], claude: Partial<Config['claude']> = {},
+    retainedAgents?: WimApp['agents'],
+): Harness {
     const frames: DrawCmd[][] = [];
     const backend = new FakeBackend();
     const backends = [backend, ...extra];
@@ -281,6 +322,7 @@ function harness(file?: string, extra: AgentBackend[] = [], claude: Partial<Conf
         clipboard,
         servers: [],
         agents: backends.length === 1 ? backend : backends,
+        retainedAgents,
         config: {
             ...defaultConfig(),
             claude: { ...defaultConfig().claude, enabled: true, ...claude },
@@ -509,6 +551,46 @@ test('AskUserQuestion is answered from the panel, one question at a time', async
     const r = await answer;
     assert.equal(r?.behavior, 'allow');
     assert.deepEqual(r?.behavior === 'allow' && r.updatedInput?.answers, { 'Which database?': 'SQLite', 'Which features?': 'Auth, Search, Billing', 'Name?': 'wim' });
+});
+
+test('Esc leaves an agent question open, and Ctrl+c cancels it', async () => {
+    const h = harness();
+    const q = await chat(h, 'help me choose');
+    let resolved = false;
+    const answer = q.ask('AskUserQuestion', {
+        questions: [{ question: 'Which name?', header: 'Name', multiSelect: false, options: [{ label: 'Wim', description: '' }] }],
+    }).then((result) => {
+        resolved = true;
+        return result;
+    });
+    await settle();
+    h.type('<Esc>');
+    await settle();
+    assert.equal(resolved, false);
+    assert.match(h.text(), /Which name\?/);
+    h.send({ t: 'key', key: 'c', ctrl: true, alt: false });
+    assert.equal((await answer)?.behavior, 'deny');
+    await settle();
+    assert.doesNotMatch(h.text(), /Which name\?/);
+});
+
+test('hovering an agent question option changes the answer selected by Enter', async () => {
+    const h = harness();
+    const q = await chat(h, 'help me choose');
+    const answer = q.ask('AskUserQuestion', {
+        questions: [{ question: 'Which database?', header: 'Database', multiSelect: false, options: [
+            { label: 'Postgres', description: '' },
+            { label: 'SQLite', description: '' },
+        ] }],
+    });
+    await settle();
+    const option = h.last().find((cmd) => cmd[0] === 'text' && cmd[3] === 'SQLite');
+    assert.ok(option && option[0] === 'text');
+    h.send({ t: 'mouse', kind: 'move', x: option[1] + 2, y: option[2] + 1 });
+    h.type('<CR>');
+    const result = await answer;
+    assert.equal(result?.behavior, 'allow');
+    assert.deepEqual(result?.behavior === 'allow' && result.updatedInput?.answers, { 'Which database?': 'SQLite' });
 });
 
 test.skip('the model, permission mode and effort can be changed', async () => {
@@ -824,6 +906,31 @@ test(':Agents shows the panel, and with a message sends it', async () => {
     assert.deepEqual(h.backend.last.sent, ['explain this']);
 });
 
+test('a replacement window shows the original turn and prompts that arrived while closed', async () => {
+    const first = harness();
+    const query = await chat(first, 'keep working');
+    const live = first.app.agents.session;
+    first.type('<Esc>n'); // Leave an idle tab selected when the window closes.
+    first.app.dispose(true);
+    assert.equal(query.closed, false);
+
+    query.emit(text('while the window was closed'));
+    const permission = query.ask('Bash', { command: 'pwd' });
+    await settle();
+
+    const reopened = harness(undefined, [], {}, first.app.agents);
+    try {
+        assert.equal(reopened.app.agents.session, live);
+        assert.match(reopened.text(), /while the window was closed/);
+        assert.match(reopened.text(), /pwd/);
+        assert.equal(first.backend.queries.length, 1);
+        reopened.type('1');
+        assert.equal((await permission)?.behavior, 'allow');
+    } finally {
+        reopened.app.dispose();
+    }
+});
+
 test('opening a session that is already running re-connects to it: updates show in the agents UI', async () => {
     const h = harness();
     const q = await chat(h, 'hello');
@@ -1131,6 +1238,7 @@ test('the model picker offers Claude Code and OpenCode, and picking one chooses 
     h.type('OpenCode<CR>');
     await settle();
     assert.equal(h.app.agents.session?.backend.id, 'opencode');
+    assert.match(h.text(), /GPT-6 \(OpenCode\)/, 'the model bar identifies OpenCode');
     h.type('ihello<CR>');
     await settle();
     assert.deepEqual(opencode.last.sent, ['hello']);
@@ -1143,6 +1251,71 @@ test('the model picker offers Claude Code and OpenCode, and picking one chooses 
     h.type('ihello again<CR>');
     await settle();
     assert.deepEqual(h.backend.last.sent, ['hello again']);
+});
+
+test('Codex replaces OpenCode GPT variants and the model bar names its provider', async () => {
+    const h = harness(undefined, [new FakeOpenCodeBackend(), new FakeCodexBackend()]);
+    h.send({ t: 'command', name: 'agents' });
+    h.type('<Esc>m');
+    await settle();
+    assert.match(h.text(), /GPT-6-Luna \(Codex\)/);
+    assert.doesNotMatch(h.text(), /GPT-6-Luna \(OpenCode\)/);
+    assert.doesNotMatch(h.text(), /GPT-6 \(OpenCode\)/, 'the other OpenCode GPT model is not offered');
+    h.type('GPT-6-Luna (Codex)<CR>');
+    await settle();
+    assert.equal(h.app.agents.session?.backend.id, 'codex');
+    assert.match(h.text(), /GPT-6-Luna \(Codex\)/, 'the model bar identifies the provider');
+});
+
+test('OpenCode models that start with GPT are not offered when Codex is enabled', async () => {
+    const h = harness(undefined, [new FakeOpenCodeBareGptBackend(), new FakeCodexBackend()]);
+    h.send({ t: 'command', name: 'agents' });
+    h.type('<Esc>m');
+    await settle();
+    assert.match(h.text(), /GPT-6-Luna \(Codex\)/, 'the Codex entry is offered');
+    assert.doesNotMatch(h.text(), /GPT-6-Pro/, 'the bare GPT model from OpenCode is not offered');
+    assert.match(h.text(), /Sonnet 4\.5 \(OpenCode\)/, 'the non-ChatGPT OpenCode model is offered');
+});
+
+test('an OpenCode that lists only ChatGPT models contributes none when Codex is enabled', async () => {
+    const h = harness(undefined, [new FakeOpenCodeChatGptOnlyBackend(), new FakeCodexBackend()]);
+    h.send({ t: 'command', name: 'agents' });
+    h.type('<Esc>m');
+    await settle();
+    assert.match(h.text(), /GPT-6-Luna \(Codex\)/, 'the Codex entry is offered');
+    assert.doesNotMatch(h.text(), /GPT-6 \(OpenCode\)/, 'the OpenCode ChatGPT model is not offered');
+    h.type('GPT-6-Luna (Codex)<CR>');
+    await settle();
+    assert.match(h.text(), /GPT-6-Luna \(Codex\)/, 'the model bar names the model');
+});
+
+test('OpenCode models that start with GPT are offered when Codex is disabled', async () => {
+    const h = harness(undefined, [new FakeOpenCodeBareGptBackend()]);
+    h.send({ t: 'command', name: 'agents' });
+    h.type('<Esc>m');
+    await settle();
+    assert.match(h.text(), /GPT-6-Pro \(OpenCode\)/);
+});
+
+test('a codex session shows 5h and weekly reset times next to the usage meter', async () => {
+    const codex = new FakeCodexBackend();
+    const h = harness(undefined, [codex]);
+    h.send({ t: 'command', name: 'agents' });
+    h.type('<Esc>m');
+    await settle();
+    h.type('GPT-6-Luna (Codex)<CR>');
+    await settle();
+    assert.equal(h.app.agents.session?.backend.id, 'codex');
+    h.type('ihello<CR>');
+    await settle();
+    const q = codex.last;
+    q.emit(init());
+    q.emit(text('hi'));
+    q.emit(result());
+    await settle();
+    assert.match(h.text(), /42% 5h/);
+    assert.match(h.text(), /5h in 2h/);
+    assert.match(h.text(), /7d in 3d/);
 });
 
 test('OpenCode models are retried while its idle service boots, and an empty list is not kept', async () => {

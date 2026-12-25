@@ -19,7 +19,7 @@ import { FileTree } from '../src/filetree';
 import { Glide } from '../src/glide';
 import { GitDiff, deletedLines, diffLines, lineChanges, readBase } from '../src/gitdiff';
 import { Buffer as TextBuffer } from '../src/editor/buffer';
-import { ACE, C, Cache, JS, MARKDOWN, RUST, State, Token, detect, highlightLine, NORMAL } from '../src/highlight';
+import { ACE, C, Cache, GDSCRIPT, JS, MARKDOWN, RUST, State, Token, detect, fenceLanguage, highlightLine, NORMAL } from '../src/highlight';
 import * as icons from '../src/icons';
 import { imageSize } from '../src/image';
 import { Keymap } from '../src/keymap';
@@ -1254,6 +1254,20 @@ test('Ace tokens', () => {
     // `λ` and `∀` stay keywords when a name follows with no space.
     assert.equal(kinds('λn: ℕ'), 'λ:Keyword n:Normal ::Delimiter ℕ:BuiltinType');
     assert.equal(kinds('∀x: T'), '∀:Keyword x:Normal ::Delimiter T:Type');
+});
+
+test('GDScript files and code fences are highlighted', () => {
+    assert.equal(detect('scripts/player.gd'), GDSCRIPT);
+    const kinds = (line: string): string => tokens(GDSCRIPT, line).map(([s, k]) => `${s}:${k}`).join(' ');
+    assert.match(kinds('@export var speed: float = 3.5 # movement speed'), /@export:Macro/);
+    assert.match(kinds('@export var speed: float = 3.5 # movement speed'), /var:Keyword/);
+    assert.match(kinds('@export var speed: float = 3.5 # movement speed'), /float:BuiltinType/);
+    assert.match(kinds('@export var speed: float = 3.5 # movement speed'), /3\.5:Number/);
+    assert.match(kinds('func _ready() -> void:'), /func:Keyword/);
+    assert.match(kinds('func _ready() -> void:'), /void:BuiltinType/);
+    assert.match(kinds('func _ready() -> void:'), /:Delimiter/);
+    assert.match(kinds('# comment'), /comment:Comment/);
+    assert.equal(fenceLanguage('gdscript'), GDSCRIPT);
 });
 
 test('Ace comments carry across lines and strings end with the line', () => {

@@ -4,8 +4,27 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { setImmediate as flush } from 'node:timers/promises';
-import { CodexBackend } from '../src/agent/codex';
+import { CodexBackend, permissionsForMode } from '../src/agent/codex';
 import { AgentSession } from '../src/agent/session';
+
+test('Codex permission modes pair the expected approval and sandbox policies', () => {
+    const cwd = '/project';
+    assert.deepEqual(permissionsForMode('default', cwd), {
+        approvalPolicy: 'on-request', sandboxPolicy: { type: 'readOnly', networkAccess: false },
+    });
+    assert.deepEqual(permissionsForMode('acceptEdits', cwd), {
+        approvalPolicy: 'on-request', sandboxPolicy: { type: 'workspaceWrite', writableRoots: [cwd], networkAccess: false },
+    });
+    assert.deepEqual(permissionsForMode('plan', cwd), {
+        approvalPolicy: 'never', sandboxPolicy: { type: 'readOnly', networkAccess: false },
+    });
+    assert.deepEqual(permissionsForMode('dontAsk', cwd), {
+        approvalPolicy: 'never', sandboxPolicy: { type: 'readOnly', networkAccess: false },
+    });
+    assert.deepEqual(permissionsForMode('bypassPermissions', cwd), {
+        approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' },
+    });
+});
 
 test('Codex sessions stream, request approval, and report window and plan usage', async t => {
     const cwd = process.cwd();

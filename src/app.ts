@@ -39,7 +39,7 @@ import { MarkdownView, MdRow, Media, MediaHost, diagramTheme, isMarkdown } from 
 import { Completion } from './lsp/completion';
 import { LspFeatures, severityColor } from './lsp/features';
 import { BufferDiagnostic, LspManager } from './lsp/manager';
-import { ServerSpec, defaultServers } from './lsp/servers';
+import { ADEPT_LS, ServerSpec, defaultServers } from './lsp/servers';
 import { SignatureHelp } from './lsp/signature';
 import { absolute, baseName, currentDir, displayName, expandTilde } from './paths';
 import { Float, Overlay, Picker, PickerItem, PreviewSource, readPreview } from './popup';
@@ -182,6 +182,8 @@ export interface AppOptions {
     /** How the agents panel reaches its agents (by default, the Claude
      * Agent SDK and/or the OpenCode SDK, as configured). */
     agents?: AgentBackend | AgentBackend[];
+    /** The same live panel, when a new window attaches to a background editor. */
+    retainedAgents?: AgentPanel;
     /** Wim's settings (by default, the built-in ones). */
     config?: Config;
     /** Problems found in the settings file, shown at startup. */
@@ -194,6 +196,8 @@ export interface AppOptions {
     onAudio?: (cmd: AudioCommand) => void;
     /** Called once when Wim should exit. */
     onQuit: () => void;
+    /** Whether closing the window should leave the agent panel running. */
+    keepAgentsOnQuit?: () => boolean;
     /** Called when another Wim window should open (Cmd+N). */
     onNewWindow?: () => void;
     /** Called when this window should close and open again, picking up a
@@ -392,6 +396,7 @@ export class WimApp {
         // the folder stays the project, as reopening a window does.
         if (opts.file !== undefined) file = path.resolve(opts.file);
         this.editor = new Editor(this.clipboard);
+        this.editor.options.adeptMode = this.config.adept.mode;
         this.editor.options.wrap = this.config.editor.wrap;
         this.editor.options.context = this.config.editor.context;
         this.editor.registers.yankToClipboard = this.config.editor.yankClipboard;
@@ -406,7 +411,11 @@ export class WimApp {
             return deletedRowsBefore(deleted, Math.floor(this.editor.scrollTop), line);
         };
         const refresh = (): void => this.refresh();
-        this.lsp = new LspManager(this.editor, opts.servers ?? defaultServers(), { refresh });
+        this.lsp = new LspManager(this.editor, opts.servers ?? defaultServers(this.config.adept.infrastructure), {
+            refresh,
+            serverEnabled: (spec) => spec.name !== ADEPT_LS.name ||
+                (this.config.adept.enabled && this.editor.options.adeptMode === 'adept2'),
+        });
         this.features = new LspFeatures(this.editor, this.lsp, {
             openPicker: (picker) => {
                 this.picker = picker;
@@ -442,28 +451,39 @@ export class WimApp {
             // A file reopened with the project leaves the editor in front.
             this.focus = opts.file === undefined ? 'Tree' : 'Editor';
         }
-        const backends: AgentBackend[] = opts.agents === undefined ? [] : Array.isArray(opts.agents) ? [...opts.agents] : [opts.agents];
-        if (opts.agents === undefined) {
-            if (this.config.claude.enabled) backends.push(new SdkBackend());
-            if (this.config.opencode.enabled) backends.push(new OpenCodeBackend());
-            if (this.config.codex.enabled) {
-                const { CodexBackend } = require('./agent/codex') as typeof import('./agent/codex');
-                backends.push(new CodexBackend());
-            }
-        }
         this.agentsAvailable = this.config.claude.enabled || this.config.opencode.enabled || this.config.codex.enabled;
-        this.agents = new AgentPanel({
-            backends,
-            clipboard: this.clipboard,
-            cwd: currentDir,
+        const agentWindow = {
             refresh,
-            onFiles: (paths) => this.reloadChanged(paths),
-            presets: this.config.claude.presets,
-            defaultPreset: this.config.claude.defaultPreset,
-            cacheMinutes: this.config.claude.cacheMinutes,
+            onFiles: (paths: string[] | undefined) => this.reloadChanged(paths),
             smoothScroll: () => this.config.editor.smoothScroll,
-            openUrl: (url) => (this.opts.openUrl ?? openDefaultBrowser)(url),
-        });
+            openUrl: (url: string) => (this.opts.openUrl ?? openDefaultBrowser)(url),
+        };
+        if (opts.retainedAgents) {
+            this.agents = opts.retainedAgents;
+            this.agents.setWindow(agentWindow);
+            this.agentsVisible = true;
+            this.focus = 'Agents';
+            this.agents.reopenWindow();
+        } else {
+            const backends: AgentBackend[] = opts.agents === undefined ? [] : Array.isArray(opts.agents) ? [...opts.agents] : [opts.agents];
+            if (opts.agents === undefined) {
+                if (this.config.claude.enabled) backends.push(new SdkBackend());
+                if (this.config.opencode.enabled) backends.push(new OpenCodeBackend());
+                if (this.config.codex.enabled) {
+                    const { CodexBackend } = require('./agent/codex') as typeof import('./agent/codex');
+                    backends.push(new CodexBackend());
+                }
+            }
+            this.agents = new AgentPanel({
+                ...agentWindow,
+                backends,
+                clipboard: this.clipboard,
+                cwd: currentDir,
+                presets: this.config.claude.presets,
+                defaultPreset: this.config.claude.defaultPreset,
+                cacheMinutes: this.config.claude.cacheMinutes,
+            });
+        }
         this.terminals.push(this.createTerminalPane());
         if (opts.configWarnings?.length) this.editor.setError(opts.configWarnings.join('; '));
     }
@@ -730,7 +750,10 @@ export class WimApp {
         // The panel has its own keys; mappings don't apply in it.
         if (this.focus === 'Agents') {
             this.mapPending = [];
-            this.agentAction(this.agents.key(key));
+            // Ctrl+c normally canonicalizes to Esc. Keep the physical key for
+            // agent questions, where Ctrl+c cancels and Esc leaves them open.
+            const agentKey = raw.ctrl && raw.key === 'c' && this.agents.session?.prompt?.t === 'Question' ? raw : key;
+            this.agentAction(this.agents.key(agentKey));
             return;
         }
         if (this.focus === 'Terminal') {
@@ -936,6 +959,20 @@ export class WimApp {
     /** `:LspInfo`, `:LspRestart`. */
     private userCommand(name: string, args: string): void {
         switch (name) {
+            case 'AdeptMode':
+                if (args === 'adept2' || args === 'adept3') {
+                    if (this.editor.options.adeptMode !== args) {
+                        this.editor.options.adeptMode = args;
+                        this.completion.close();
+                        this.signature.close();
+                        this.float = undefined;
+                        this.lsp.restart(ADEPT_LS.name);
+                    }
+                } else if (args !== '') {
+                    fail('Usage: :AdeptMode [adept2|adept3]');
+                }
+                this.editor.setMessage(`Adept mode is ${this.editor.options.adeptMode}`);
+                return;
             case 'LspInfo':
                 this.editor.setMessage(this.lsp.info());
                 return;
@@ -1039,7 +1076,10 @@ export class WimApp {
     }
 
     /** Stop the language servers (Wim is exiting). */
-    dispose(): void {
+    dispose(keepAgents = false): void {
+        this.quitting = true;
+        this.clearMapTimer();
+        if (this.flashTimer) clearTimeout(this.flashTimer);
         this.treeWatcher?.close();
         if (this.treeWatchTimer) clearTimeout(this.treeWatchTimer);
         if (this.frameTimer) clearTimeout(this.frameTimer);
@@ -1048,7 +1088,8 @@ export class WimApp {
         this.signature.close();
         this.features.dispose();
         this.lsp.dispose();
-        this.agents.dispose();
+        if (keepAgents) this.agents.detachWindow();
+        else this.agents.dispose();
         for (const terminal of this.terminals) terminal.dispose();
     }
 
@@ -2110,9 +2151,13 @@ export class WimApp {
         }
         if (kind === 'move') {
             const p = this.press;
-            if (!p) return;
+            if (!p) {
+                if (layout.agents && contains(layout.agents, x, y)) this.agents.mouseMove(x, y);
+                return;
+            }
             if (p.agents) {
                 this.agents.dragTo(x, y);
+                this.agents.mouseMove(x, y);
                 return;
             }
             if (p.terminal) {
@@ -2722,12 +2767,7 @@ export class WimApp {
     render(): void {
         if (this.quitting) return;
         if (this.editor.quitRequested) {
-            this.quitting = true;
-            this.clearMapTimer();
-            if (this.flashTimer) clearTimeout(this.flashTimer);
-            if (this.frameTimer) clearTimeout(this.frameTimer);
-            if (this.pressedTimer) clearTimeout(this.pressedTimer);
-            this.dispose();
+            this.dispose(this.opts.keepAgentsOnQuit?.());
             this.opts.onQuit();
             return;
         }
@@ -3551,7 +3591,7 @@ class Painter {
         const cursor = v.cursor;
         const selection = v.selection;
         const searchRe = ed.highlightRegex();
-        const lang = highlight.detect(v.filePath);
+        const lang = highlight.detect(v.filePath, ed.options.adeptMode);
         const gutterCols = v.gutterCols;
         const wrap = v.wrap;
         const cw = layout.charW;
@@ -4165,7 +4205,7 @@ class Painter {
             ? `${image.format}${image.width > 0 ? ` ${image.width}×${image.height}` : ''}  ${formatBytes(image.bytes)}${zoom}`
             : audio
                 ? `${audio.format}  ${formatBytes(audio.bytes)}`
-                : (highlight.detect(ed.filePath)?.name ?? '');
+                : (highlight.detect(ed.filePath, ed.options.adeptMode)?.name ?? '');
         const pending = this.st.mapPending.map(keyToString).join('') + ed.pendingKeys();
         // An image or sound has no cursor or lines to place.
         const where =

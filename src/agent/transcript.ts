@@ -279,10 +279,10 @@ export function promptRows(p: Prompt, view: PromptView, cwd: string, cols: numbe
     });
     rows.push(...choiceRows(q.options.length, 'Type something else…', view, cols, theme.COMMENT));
     const hint = view.typing
-        ? 'Type an answer, then Enter · Esc to go back'
+        ? 'Type an answer, then Enter · Esc to go back · Ctrl+c to cancel'
         : q.multiSelect
-          ? 'Space to tick · Enter to answer · Esc to decline'
-          : 'Enter to answer · Esc to decline';
+          ? 'Space to tick · Enter to answer · Ctrl+c to cancel'
+          : 'Enter to answer · Ctrl+c to cancel';
     rows.push({ runs: [[cut(hint, cols), theme.COMMENT]] });
     return rows;
 }
