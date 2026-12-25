@@ -1494,3 +1494,18 @@ test('a preset model offered by both agents stays with the session\'s agent', as
     assert.equal(h.app.agents.session?.backend.id, 'opencode');
     assert.equal(h.app.agents.session?.model, 'anthropic/claude-opus-5-5');
 });
+
+test('the model picker identifies unavailable providers and retries partial lists', async () => {
+    const backend = new FakeOpenCodeBackend();
+    backend.modelsError = 'process unavailable';
+    const h = harness(undefined, [backend]);
+    h.send({ t: 'command', name: 'agents' });
+    h.type('<Esc>m');
+    await settle();
+    assert.match(h.text(), /Unavailable: OpenCode/);
+    backend.modelsError = undefined;
+    h.type('<Esc>m');
+    await settle();
+    assert.match(h.text(), /GPT-6 \(OpenCode\)/);
+    assert.doesNotMatch(h.text(), /Unavailable/);
+});

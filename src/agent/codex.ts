@@ -16,7 +16,14 @@ class Server {
     onStop?: (error: Error) => void;
 
     constructor(cwd: string, stderr?: StartOptions['stderr']) {
-        this.child = spawn('codex', ['app-server'], { cwd, stdio: 'pipe' });
+        // A Finder launch may lack ChatGPT's CLI directory. Prefer any
+        // user-installed codex, and only extend the child process's PATH.
+        const env = { ...process.env };
+        if (process.platform === 'darwin') {
+            const bundled = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS';
+            env.PATH = [env.PATH || '/usr/bin:/bin', bundled, '/Applications/Codex.app/Contents/Resources'].join(':');
+        }
+        this.child = spawn('codex', ['app-server'], { cwd, env, stdio: 'pipe' });
         this.child.stderr.on('data', data => stderr?.(String(data)));
         this.child.on('error', error => this.close(error));
         this.child.stdin.on('error', error => this.close(error));

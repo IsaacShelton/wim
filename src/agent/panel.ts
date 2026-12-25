@@ -1444,6 +1444,7 @@ export class AgentPanel {
                 } catch (e) {
                     const why = (e as Error).message;
                     errors.push(`${backend.label}: ${why}`);
+                    this.modelsIncomplete = true;
                     failed.set(backend.id, why);
                     return [];
                 } finally {
@@ -1470,6 +1471,8 @@ export class AgentPanel {
     private modelPicker(s: AgentSession): PanelAction {
         const picker = new Picker<ModelChoice>('Model', (choice) => this.chooseModel(s, choice), { message: 'Loading models…' });
         const fill = (models: ModelChoice[]): void => {
+            const missing = this.opts.backends.filter(b => this.modelErrors.has(b.id));
+            if (missing.length) picker.title = `Model · Unavailable: ${missing.map(b => b.label).join(', ')} (reopen to retry)`;
             const current = (m: ModelChoice): boolean =>
                 m.backend === s.backend.id &&
                 (m.value === s.model || m.resolvedModel === s.model || m.resolvedModel === s.activeModel || m.value === s.activeModel || (s.model === undefined && m.value === 'default'));

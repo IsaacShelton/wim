@@ -408,7 +408,8 @@ Code is enabled and used, and the OpenCode SDK only when OpenCode is enabled and
 the one(s) whose `enabled` is `true` (`npm install @anthropic-ai/claude-agent-sdk`, or
 `npm install @opencode/client` and the `opencode` command on your `PATH`).
 
-**Codex** needs a `codex` command on Wim's `PATH` with app-server support. Sign in with
+**Codex** uses the `codex` command on Wim's `PATH` with app-server support. On macOS,
+Wim also checks the CLI bundled with ChatGPT or Codex in `/Applications`. Sign in with
 `codex login`, set `"codex": { "enabled": true }`, and restart Wim. Press `m` in the
 panel's Normal mode to pick a Codex model. To use Codex's own default model when it
 is the only enabled agent, set `claude.defaultPreset` to `null`. Wim loads the adapter

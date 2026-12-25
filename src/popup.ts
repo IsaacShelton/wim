@@ -514,7 +514,7 @@ export class Picker<T> {
     private readonly previews = new Map<string, PreviewText | PreviewImage | string>();
 
     constructor(
-        readonly title: string,
+        public title: string,
         private readonly onAccept: (value: T) => void,
         private readonly opts: PickerOptions<T> = {},
     ) {
