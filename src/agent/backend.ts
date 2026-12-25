@@ -51,6 +51,8 @@ export interface StartOptions {
     permissionMode?: sdk.PermissionMode;
     effort?: sdk.EffortLevel;
     canUseTool: sdk.CanUseTool;
+    /** Backends that push new metrics between messages. */
+    metricsChanged?: (metrics: 'context' | sdk.SDKControlGetUsageResponse) => void;
     /** Output from Claude Code's process, for error messages. */
     stderr: (data: string) => void;
 }
@@ -81,7 +83,7 @@ export interface PastSession {
     title: string;
     modified: number;
     branch?: string;
-    /** Which agent backend saved it (`claude` or `opencode`). */
+    /** Which agent backend saved it (`claude`, `opencode` or `codex`). */
     backend?: string;
 }
 

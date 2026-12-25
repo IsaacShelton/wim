@@ -65,3 +65,13 @@ test('a Nerd Font comes with Wim', () => {
     assert.ok(font?.includes('fonts'), String(font));
     assert.ok(fs.existsSync(font!));
 });
+
+test('Codex requires an explicit boolean opt-in', () => {
+    assert.equal(defaultConfig().codex.enabled, false);
+    assert.equal(parseConfig('{"codex":{"enabled":true}}').config.codex.enabled, true);
+    for (const value of ['true', 1, null]) {
+        const { config, warnings } = parseConfig(JSON.stringify({ codex: { enabled: value } }));
+        assert.equal(config.codex.enabled, false);
+        assert.match(warnings.join('\n'), /codex\.enabled/);
+    }
+});

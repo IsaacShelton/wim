@@ -446,8 +446,12 @@ export class WimApp {
         if (opts.agents === undefined) {
             if (this.config.claude.enabled) backends.push(new SdkBackend());
             if (this.config.opencode.enabled) backends.push(new OpenCodeBackend());
+            if (this.config.codex.enabled) {
+                const { CodexBackend } = require('./agent/codex') as typeof import('./agent/codex');
+                backends.push(new CodexBackend());
+            }
         }
-        this.agentsAvailable = this.config.claude.enabled || this.config.opencode.enabled;
+        this.agentsAvailable = this.config.claude.enabled || this.config.opencode.enabled || this.config.codex.enabled;
         this.agents = new AgentPanel({
             backends,
             clipboard: this.clipboard,
@@ -1720,7 +1724,7 @@ export class WimApp {
 
     private showAgents(): void {
         if (!this.agentsAvailable) {
-            this.editor.setError('Agents are turned off: set claude.enabled or opencode.enabled to true in wim.config.json');
+            this.editor.setError('Agents are turned off: set claude.enabled, opencode.enabled or codex.enabled to true in wim.config.json');
             return;
         }
         this.editorToNormal();

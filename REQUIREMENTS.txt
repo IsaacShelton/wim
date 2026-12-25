@@ -536,3 +536,11 @@ made where a request was open to interpretation.
 21.2 `editor.abbreviations.enabled` turns the ability on and off (on by
      default), and `editor.abbreviations.mappings` chooses which
      abbreviations exist (the standard set by default).
+
+22. Codex in the agents panel
+22.1 Decided: codex.enabled defaults to false. Only true loads the
+     adapter. Use the optional codex CLI and its existing login.
+22.2 Choose Codex models, send prompts, stream replies, approve actions,
+     interrupt work and resume saved sessions for the project.
+22.3 Use the latest request and model window for context, and show
+     five-hour and weekly plan usage and reset times when available.

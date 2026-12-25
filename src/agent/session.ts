@@ -114,7 +114,7 @@ interface Block {
 }
 
 /** Messages waiting to be read, for the SDK's streaming input. */
-class Channel<T> implements AsyncIterable<T> {
+export class Channel<T> implements AsyncIterable<T> {
     private readonly items: T[] = [];
     private waiting: ((r: IteratorResult<T>) => void) | undefined;
     private ended = false;
@@ -423,6 +423,14 @@ export class AgentSession {
                 permissionMode: this.mode,
                 effort: this.effort,
                 canUseTool: this.canUseTool,
+                metricsChanged: metrics => {
+                    if (epoch !== this.epoch || this.closed) return;
+                    if (metrics === 'context') this.refreshContextSoon();
+                    else {
+                        this.usage = metrics;
+                        this.changed();
+                    }
+                },
                 stderr: (data) => {
                     this.stderr = (this.stderr + data).slice(-STDERR_KEEP);
                 },
@@ -594,6 +602,7 @@ export class AgentSession {
         if (!q) return;
         try {
             const usage = await q.getContextUsage({ detail: 'summary' });
+            if (q !== this.query) return;
             this.context = usage;
             // OpenCode's usage route also says what the session has cost so
             // far; Claude Code puts that on the turn's result instead.
@@ -627,7 +636,9 @@ export class AgentSession {
         const q = this.query;
         if (!q?.getUsage) return;
         try {
-            this.usage = await q.getUsage();
+            const usage = await q.getUsage();
+            if (q !== this.query) return;
+            this.usage = usage;
             this.changed();
         } catch {
             // Not available (an API key has no plan limits).
@@ -894,6 +905,7 @@ export class AgentSession {
         this.stopQuery();
         if (sending) this.running = true;
         this.backend = backend;
+        if (backend.id === 'codex' && this.mode === 'auto') this.mode = 'default';
         if (wasStarted) {
             this.id = undefined;
             this.title = 'New session';

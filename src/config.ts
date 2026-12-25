@@ -46,6 +46,10 @@ export interface Config {
         /** How long the prompt cache lives after a request, in minutes. */
         cacheMinutes: number;
     };
+    codex: {
+        /** Whether Wim connects to Codex at all. */
+        enabled: boolean;
+    };
     opencode: {
         /** Whether Wim connects to OpenCode at all. */
         enabled: boolean;
@@ -85,6 +89,9 @@ export const DEFAULT_CONFIG: Config = {
         },
         defaultPreset: 'high',
         cacheMinutes: 60,
+    },
+    codex: {
+        enabled: false,
     },
     opencode: {
         enabled: false,
@@ -209,6 +216,16 @@ export function parseConfig(text: string): { config: Config; warnings: string[] 
                 else if (p.effort !== undefined) warn(`claude.presets.${name}.effort`, EFFORTS.map((e) => `"${e}"`).join(', '));
                 config.claude.presets[name] = preset;
             }
+        }
+    }
+
+    const codex = root.codex;
+    if (codex !== undefined && !isObject(codex)) {
+        warn('codex', 'an object');
+    } else if (codex) {
+        if (codex.enabled !== undefined) {
+            if (typeof codex.enabled === 'boolean') config.codex.enabled = codex.enabled;
+            else warn('codex.enabled', 'true or false');
         }
     }
 

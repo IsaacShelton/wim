@@ -92,6 +92,7 @@ default, and a mistake in it is reported at startup and ignored.
         "cacheMinutes": 60
     },
     "opencode": { "enabled": false },
+    "codex": { "enabled": false },
     "terminal": { "shell": "zsh" },
     "editor": { "smoothCaret": false, "smoothScroll": false, "wrap": false, "context": true, "yankClipboard": true }
 }
@@ -120,10 +121,11 @@ The defaults are the same eight: `\forall` → ∀, `\exists` → ∃, `\to` →
 | Setting | Meaning |
 | --- | --- |
 | `theme` | `onedark` (default) or `nord`; `,th` still switches while running |
-| `claude.enabled` | Whether Wim connects to Claude Code at all (default `false`: the agents panel and its badge are off) |
+| `claude.enabled` | Whether Wim connects to Claude Code at all (default `false`) |
 | `claude.presets` | The model (an alias such as `haiku`, an id, or an OpenCode model name such as `provider/model`) and effort (`low`, `medium`, `high`, `xhigh`, `max`) for low, medium and high complexity tasks; the preset's model chooses the agent that runs it |
 | `claude.defaultPreset` | The preset new sessions start with (default `high`; `null` keeps the agent's own settings). A preset naming an OpenCode model starts the session on OpenCode |
 | `claude.cacheMinutes` | How long the prompt cache lasts after a request, for the cache indicator (default 60) |
+| `codex.enabled` | Enable Codex through the optional local `codex` CLI (default `false`). |
 | `opencode.enabled` | Whether Wim connects to OpenCode too (default `false`). With it on, the model picker lists OpenCode's models alongside Claude Code's; a Claude model appears under both agents, and picking one chooses which runs it |
 | `terminal.shell` | The shell the terminal runs (default `zsh`, or `powershell.exe` on Windows) |
 | `editor.smoothCaret` | Whether the caret glides quickly to where it moves instead of jumping (default `false`) |
@@ -169,7 +171,7 @@ The defaults are the same eight: `\forall` → ∀, `\exists` → ∃, `\to` →
 | `src/glide.ts` | Smooth motion for the caret and scrolling |
 | `src/terminal.ts` | The integrated terminal: a shell on a pseudo-terminal (made by `script`), its screen kept by @xterm/headless |
 | `src/lineterminal.ts` | The line-based terminal used where there is no `script` (Windows) |
-| `src/agent/` | The agents panel: `backend.ts` (Claude Code through the Claude Agent SDK), `opencode.ts` (OpenCode through the OpenCode SDK), `session.ts` (one session: its conversation, prompts and settings), `transcript.ts` (the conversation laid out as rows), `input.ts` (the prompt), `panel.ts` (sessions, keys, mouse and painting) |
+| `src/agent/` | The agents panel: `backend.ts` (Claude Code through the Claude Agent SDK), `opencode.ts` (OpenCode through the OpenCode SDK), `codex.ts` (Codex CLI), `session.ts` (one session: its conversation, prompts and settings), `transcript.ts` (the conversation laid out as rows), `input.ts` (the prompt), `panel.ts` (sessions, keys, mouse and painting) |
 
 Run the tests with `npm test`.
 
@@ -399,12 +401,25 @@ window's browser engine; if one can't, the player says so.
 
 ## Agents
 
-The agents panel is off until `claude.enabled` or `opencode.enabled` is `true` in
+The agents panel is off until `claude.enabled`, `opencode.enabled` or `codex.enabled` is `true` in
 `wim.config.json` (see [Settings](#settings)); until then Cmd+L, `,cc` and `:Agents` say so, and
 the badge is not shown. Each SDK is optional: the Claude Agent SDK is only imported when Claude
 Code is enabled and used, and the OpenCode SDK only when OpenCode is enabled and used. Install
 the one(s) whose `enabled` is `true` (`npm install @anthropic-ai/claude-agent-sdk`, or
 `npm install @opencode/client` and the `opencode` command on your `PATH`).
+
+**Codex** needs a `codex` command on Wim's `PATH` with app-server support. Sign in with
+`codex login`, set `"codex": { "enabled": true }`, and restart Wim. Press `m` in the
+panel's Normal mode to pick a Codex model. To use Codex's own default model when it
+is the only enabled agent, set `claude.defaultPreset` to `null`. Wim loads the adapter
+only when enabled and needs no OpenAI npm package.
+
+Codex starts read-only and can request approval for commands and file changes.
+Accept edits allows workspace writes. Plan and Don't ask stay read-only without
+approval prompts. Bypass permissions disables the sandbox and approval prompts.
+Changes apply to the next turn. The context meter uses the latest request's tokens
+and model window. Press `u` for five-hour and weekly plan usage and reset times when
+reported. Wim omits the cache timer and dollar cost for Codex.
 
 Cmd+L (Ctrl+Shift+L on Windows and Linux), `,cc` or `:Agents` shows the agents panel on the
 right for chatting with an agent, and moves to it; Cmd+L from the panel hides it again.
@@ -412,15 +427,14 @@ right for chatting with an agent, and moves to it; Cmd+L from the panel hides it
 hides the panel too when clicked; it turns orange when a session is waiting for an answer, and
 spins while the agent works.
 
-Each session is a Claude Code session (through the
-[Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk), which brings
-its own copy of Claude Code) or an OpenCode session (through the
-[OpenCode SDK](https://www.npmjs.com/package/@opencode/client)), working in Wim's working directory
+Each session runs in Wim’s working directory through the
+[Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk) (which brings
+its own copy of Claude Code), the
+[OpenCode SDK](https://www.npmjs.com/package/@opencode/client), or the Codex CLI
 with that agent's own settings, tools, instructions and sign-in. A new conversation starts in the
 project folder that is open when its first message is sent (so switching projects before typing
 moves the session too); one with history keeps the folder it started in. Which one runs a session follows
-from its model: `m` lists every model both agents offer, and a Claude model appears once for each
-agent. Picking one switches the session to that agent automatically (starting a new conversation
+from its model: `m` lists the models from all enabled agents, with the agent name beside each model. Picking one switches the session to that agent automatically (starting a new conversation
 when the agent changes), as does a preset whose model belongs to another agent. Its process starts with the first message. Several can be open at once,
 as tabs along the top of the panel; sessions are saved by their agent as usual, so any of them
 (from Wim or the terminal) can be resumed with its history.
@@ -438,11 +452,10 @@ OpenCode sessions show their own model name and usage instead, and the balance l
 OpenCode Console account (`balance $8.83`); the context meter is about the session's model window.
 
 **Presets** are the model and effort for a low, medium or high complexity task, set in
-`wim.config.json` (see [Settings](#settings)), for either agent: the preset's model picks the agent
-that offers it, so a preset can name a Claude Code model or an OpenCode one. `L`, `M` and `H` switch the session to one
+`wim.config.json` (see [Settings](#settings)), for all agents. A preset selects the agent that offers its model. `L`, `M` and `H` switch the session to one
 (even while it works: it applies to the next request), `P` or a click on the preset picks one,
 and `u` (or a click on the plan limit) shows the plan's usage limits, as `/usage` does: the
-5-hour and weekly windows with when they reset. Plan limits only exist for Claude subscriptions;
+5-hour and weekly windows with when they reset. Limits depend on the signed-in account.
 OpenCode reports its Go limits when there are any, as well as the account balance left.
 
 The panel has two modes, like Vim. In the prompt at the bottom, Enter sends (a `\` before it,
@@ -465,7 +478,7 @@ Ctrl+a/e/w/u). Ctrl+c is Esc there too, and Ctrl+h goes to the editor, as in Nor
 | `f` | Attach an image (PNG, JPEG, GIF or WebP, up to 5 MB) from the working directory, to send with the next message |
 | `?` | All of these keys |
 | `q` / Esc / Ctrl+h | Hide the panel / back to the editor / back to the editor (Ctrl+l from the rightmost window returns) |
-| Ctrl+x | Interrupt Claude, in either mode (Ctrl+c is Esc, as in the editor) |
+| Ctrl+x | Interrupt the agent, in either mode (Ctrl+c is Esc, as in the editor) |
 
 When Claude wants to use a tool that needs permission, the prompt shows what it will do (the
 command, a diff, the plan) and takes the keys: `1`–`4` or the arrows and Enter pick Yes, Yes

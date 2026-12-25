@@ -13,6 +13,7 @@
     "opencode": {
         "enabled": true
     },
+    "codex": { "enabled": true },
     "terminal": {},
     "editor": {
         "smoothCaret": true,

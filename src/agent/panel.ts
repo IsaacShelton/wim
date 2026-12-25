@@ -589,8 +589,8 @@ export class AgentPanel {
      * the panel doesn't ask the agents anything. */
     usePreset(s: AgentSession, name: PresetName, defer = false): void {
         const preset = this.opts.presets[name];
-        // One agent needs no choosing (and no model list).
-        if (this.opts.backends.length < 2) {
+        // Check even a lone Codex backend so Claude presets fall back to its default model.
+        if (this.opts.backends.length < 2 && s.backend.id !== 'codex') {
             s.applyPreset(name, preset, this.presetLabel(preset));
             return;
         }
@@ -701,7 +701,7 @@ export class AgentPanel {
 
     /** When the session's prompt cache runs out, if it has one. */
     private cacheExpiry(s: AgentSession): number | undefined {
-        return s.lastReply === undefined ? undefined : s.lastReply + this.opts.cacheMinutes * 60000;
+        return s.backend.id === 'codex' || s.lastReply === undefined ? undefined : s.lastReply + this.opts.cacheMinutes * 60000;
     }
 
     private changed(): void {
@@ -1504,7 +1504,7 @@ export class AgentPanel {
 
     private modePicker(s: AgentSession): PanelAction {
         const current = s.mode ?? 'default';
-        const items = MODES.map((m) => ({
+        const items = MODES.filter(m => s.backend.id !== 'codex' || m.mode !== 'auto').map((m) => ({
             label: m.label,
             detail: `${m.mode === current ? '(current) ' : ''}${m.description}`,
             value: m.mode,
@@ -1761,7 +1761,7 @@ export class AgentPanel {
         }
         const limits = usage.rate_limits;
         if (!usage.rate_limits_available || !limits) {
-            const why = s.backend.id === 'opencode' ? 'No plan usage limits reported' : "Plan limits don't apply to this login (they are for Claude subscriptions)";
+            const why = s.backend.id !== 'claude' ? 'No plan usage limits reported' : "Plan limits don't apply to this login (they are for Claude subscriptions)";
             cv.text(x, y, cut(why, cols), theme.COMMENT);
             return y + lh;
         }
