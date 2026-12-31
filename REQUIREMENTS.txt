@@ -59,6 +59,9 @@ made where a request was open to interpretation.
      Neovim, and `<C-i>` forward.
      Decided: a jump list as in Vim, across buffers (reopening closed
      files). `<C-y>` also goes forward, as mapped in the Neovim config.
+     Decided: after the oldest jump, `<C-o>` opens previously visited files
+     from the current project in reverse recency order. The file history
+     survives restarts and is available when the project tree has focus.
 2.9  `,w` and `,b`, like `w` and `b` for subwords, as in the Neovim config.
      Decided: `,e` and `,ge` too, as the config maps all four (to
      nvim-spider), in Normal and Visual mode and after an operator

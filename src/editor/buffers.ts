@@ -207,6 +207,7 @@ function activate(ed: Editor, i: number): void {
     ed.current = i;
     ed.yankFlash = undefined;
     ed.clampCursor();
+    ed.rememberFile();
 }
 
 export function newBuffer(ed: Editor): void {
@@ -246,19 +247,21 @@ export function switchByName(ed: Editor, query: string): void {
 
 /** Open `p`, reusing a buffer that already shows it. An empty, unnamed,
  * unmodified buffer is replaced rather than kept around. */
-export function openFile(ed: Editor, p: string): void {
+export function openFile(ed: Editor, p: string, reuseEmpty = true): void {
     const full = absolute(p);
     // Leaving a file is a jump (not leaving Wim's first, empty buffer).
     if (ed.filePath !== undefined && full !== ed.filePath) ed.markJump();
     const existing = ed.buffers.findIndex((s, i) => (i === ed.current ? ed.filePath : s.filePath) === full);
     if (existing >= 0) {
+        if (existing === ed.current) ed.rememberFile();
         activate(ed, existing);
         return;
     }
     const reusable =
-        ed.filePath === undefined && !ed.isModified() && ed.buffer.lineCount() === 1 && ed.buffer.lineLen(0) === 0;
+        reuseEmpty && ed.filePath === undefined && !ed.isModified() && ed.buffer.lineCount() === 1 && ed.buffer.lineLen(0) === 0;
     if (!reusable) newBuffer(ed);
     loadFile(ed, full);
+    if (ed.filePath === full) ed.rememberFile();
 }
 
 /** (Re)load the active buffer from `p`. */
@@ -346,7 +349,10 @@ export function writeFile(ed: Editor, p: string | undefined, format = true): boo
         ed.setError(`E212: Can't open file for writing: ${(e as Error).message}`);
         return false;
     }
-    if (ed.filePath === undefined) ed.filePath = target;
+    if (ed.filePath === undefined) {
+        ed.filePath = target;
+        ed.rememberFile();
+    }
     if (ed.filePath === target) ed.savedVersion = ed.buffer.version();
     ed.onWrite?.(target, format);
     ed.setMessage(

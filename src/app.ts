@@ -45,7 +45,7 @@ import { SignatureHelp } from './lsp/signature';
 import { absolute, baseName, currentDir, displayName, expandTilde } from './paths';
 import { Float, Overlay, Picker, PickerItem, PreviewSource, readPreview } from './popup';
 import { AudioCommand, Caret, ClientMessage, DrawCmd, TextStyle } from './protocol';
-import { MemoryRecentProjects, RecentProjects } from './recent';
+import { MemoryRecentProjects, RecentFiles, RecentProjects } from './recent';
 import { charWidth, cutText, cutTextStart, textWidth } from './textwidth';
 import { TerminalAction, TerminalChrome, TerminalPane, TerminalTabInfo, createTerminal } from './terminal';
 import { isThemeName, setTheme, theme, themeName, tokenColor, tokenStyle } from './theme';
@@ -220,6 +220,7 @@ export interface AppOptions {
     /** The projects the menu remembers (kept between runs by the window's
      * entry point). */
     recentProjects?: RecentProjects;
+    recentFiles?: RecentFiles;
     /** Whether to start on the dashboard (by default when no file or folder
      * is given on the command line). */
     dashboard?: boolean;
@@ -232,6 +233,7 @@ export class WimApp {
     private readonly pickFolder: (start: string) => Promise<string | undefined>;
     /** The project folders the menu offers to switch to. */
     private readonly recents: RecentProjects;
+    private readonly recentFiles: RecentFiles;
     private readonly keymap = Keymap.fromNeovimConfig();
     /** Keys typed so far that may be the start of a mapping. */
     private mapPending: KeyInput[] = [];
@@ -369,6 +371,7 @@ export class WimApp {
         this.clipboard = opts.clipboard ?? new SystemClipboard();
         this.pickFolder = opts.pickFolder ?? pickFolderNative;
         this.recents = opts.recentProjects ?? new MemoryRecentProjects();
+        this.recentFiles = opts.recentFiles ?? new RecentFiles();
         // With no file or folder on the command line, the dashboard offers
         // the projects opened recently instead of assuming the current folder.
         const startOnDashboard = opts.dashboard ?? opts.path === undefined;
@@ -397,7 +400,9 @@ export class WimApp {
         // `--file=FILE` with a folder as the argument opens the file while
         // the folder stays the project, as reopening a window does.
         if (opts.file !== undefined) file = path.resolve(opts.file);
+        const root = currentDir();
         this.editor = new Editor(this.clipboard);
+        this.editor.setProjectHistory(this.recentFiles, root);
         this.editor.options.adeptMode = this.config.adept.mode;
         this.editor.options.wrap = this.config.editor.wrap;
         this.editor.options.context = this.config.editor.context;
@@ -442,7 +447,6 @@ export class WimApp {
             this.gitChanged();
         };
         if (dirError !== undefined) this.editor.setError(dirError);
-        const root = currentDir();
         this.tree = new FileTree(root, !openedDir);
         this.treeCwd = root;
         this.recents.add(root);
@@ -1112,6 +1116,12 @@ export class WimApp {
         if (this.focus === 'Editor') {
             if (this.imageKey(key) || this.audioKey(key) || this.markdownKey(key)) return;
             this.editor.handleKey(key);
+            return;
+        }
+        if (editorIdle && keyEq(key, ctrl('o'))) {
+            const { buffer, cursor } = this.editor;
+            this.editor.handleKey(key);
+            if (this.editor.buffer !== buffer || this.editor.cursor !== cursor) this.focus = 'Editor';
             return;
         }
         const action = this.tree.handleKey(key);
@@ -2527,6 +2537,7 @@ export class WimApp {
         }
         this.editorToNormal();
         this.saveWindow();
+        this.editor.setProjectHistory(this.recentFiles);
         deleteAllBuffers(this.editor, true, false);
         this.windows.only();
         this.windows.active.bufferId = this.editor.bufferId();
@@ -2628,6 +2639,7 @@ export class WimApp {
         }
         this.closeProjectBuffers();
         this.projectOpen = true;
+        this.editor.setProjectHistory(this.recentFiles, target);
         this.discoverAgents();
         this.recents.add(target);
         this.tree.setRoot(target);

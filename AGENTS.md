@@ -16,9 +16,6 @@ choices made along the way.
 - **`dist/` can be stale.** There is an incremental build state file at
   `dist/tsconfig.src.tsbuildinfo`; if a test does not see a source change, run
   `rm -rf dist dist/tsconfig.src.tsbuildinfo && npm run build`.
-- **Known pre-existing failure on master:** `,x and :q ask whether to save unsaved changes` in
-  `test/ui.test.ts` (expects `ichangedtwo`, gets `changedtwo`). It is unrelated to new work; check
-  the baseline before chasing it.
 
 ## Where things live
 

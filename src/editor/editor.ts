@@ -9,6 +9,7 @@ import { Clipboard } from '../clipboard';
 import { AudioInfo } from '../audio';
 import { ImageInfo } from '../image';
 import { displayName, expandTilde } from '../paths';
+import type { RecentFiles } from '../recent';
 import { Abbreviation, DEFAULT_ABBREVIATIONS, findAbbreviation } from './abbreviations';
 import * as autopairs from './autopairs';
 import { Buffer, Line, Pos, isWhitespace, order, pos, posEq } from './buffer';
@@ -179,11 +180,12 @@ export class Editor {
     marks = new Map<string, Pos>();
     globalMarks = new Map<string, GlobalMark>();
     /** Places jumped from, oldest first, across buffers (Vim's jump list). */
-    jumps: GlobalMark[] = [];
+    jumps: (Omit<GlobalMark, 'bufferId'> & { bufferId?: number })[] = [];
     /** Where `<C-o>` and `<C-i>` are in `jumps`: its length when at the end. */
     jumpIndex = 0;
     /** Going to a jump, which isn't itself a jump. */
     private jumping = false;
+    private projectHistory: { store: RecentFiles; root: string } | undefined;
 
     cmdline = '';
     exHistory: string[] = [];
@@ -1312,6 +1314,19 @@ export class Editor {
 
     // ----- Jump list -----------------------------------------------------------------
 
+    setProjectHistory(store: RecentFiles, root?: string): void {
+        this.projectHistory = root === undefined ? undefined : { store, root };
+        this.jumps = [];
+        this.jumpIndex = 0;
+    }
+
+    rememberFile(): void {
+        const history = this.projectHistory;
+        if (!this.jumping && history && this.filePath !== undefined) {
+            history.store.add(history.root, this.filePath);
+        }
+    }
+
     /** About to jump (`G`, a search, `gd`, opening another file...): remember
      * where the cursor is for `''` and `<C-o>`. */
     markJump(): void {
@@ -1320,9 +1335,12 @@ export class Editor {
         const id = this.bufferId();
         const line = this.cursor.line;
         // One entry per line, as in Vim: the newest.
-        this.jumps = this.jumps.filter((j) => j.bufferId !== id || j.pos.line !== line);
+        this.jumps = this.jumps.filter((j) => {
+            const sameBuffer = j.bufferId === undefined ? j.path === this.filePath : j.bufferId === id;
+            return !sameBuffer || j.pos.line !== line;
+        });
         this.jumps.push({ bufferId: id, path: this.filePath, pos: this.cursor });
-        if (this.jumps.length > MAX_JUMPS) this.jumps.shift();
+        if (this.jumps.length > MAX_JUMPS) this.jumps.splice(0, this.jumps.length - MAX_JUMPS);
         this.jumpIndex = this.jumps.length;
     }
 
@@ -1332,7 +1350,36 @@ export class Editor {
             this.markJump();
             this.jumpIndex = this.jumps.length - 1;
         }
-        this.goToJump(this.jumpIndex - count);
+        const target = this.jumpIndex - count;
+        if (target >= 0) this.goToJump(target);
+        else if (this.prependRecentJumps(-target)) this.goToJump(0);
+    }
+
+    /** Extend the older end so Ctrl+I can also retrace these file visits. */
+    private prependRecentJumps(needed: number): boolean {
+        const history = this.projectHistory;
+        if (!history) return false;
+        const seen = new Set(this.jumps.map((j) => j.path));
+        seen.add(this.filePath);
+        const older: Editor['jumps'] = [];
+        for (const file of history.store.list(history.root)) {
+            if (seen.has(file)) continue;
+            const id = buffers.findBuffer(this, file);
+            const st = id === undefined ? undefined : buffers.bufferState(this, id);
+            if (!st) {
+                try {
+                    if (!fs.statSync(file).isFile()) continue;
+                } catch {
+                    continue;
+                }
+            }
+            older.push({ path: file, pos: st?.cursor ?? pos(0, 0) });
+            if (older.length === needed) {
+                this.jumps.unshift(...older.reverse());
+                return true;
+            }
+        }
+        return false;
     }
 
     private jumpNewer(count: number): void {
@@ -1347,7 +1394,12 @@ export class Editor {
         this.jumpIndex = i;
         this.jumping = true;
         try {
-            if (j.bufferId !== this.bufferId() && !buffers.switchToBufferQuietly(this, j.bufferId)) {
+            if (j.bufferId === undefined) {
+                if (j.path === undefined) return;
+                // Keep the original empty buffer available for Ctrl+I.
+                buffers.openFile(this, j.path, false);
+                if (this.filePath !== j.path) return;
+            } else if (j.bufferId !== this.bufferId() && !buffers.switchToBufferQuietly(this, j.bufferId)) {
                 if (j.path === undefined) return;
                 this.openFile(j.path);
             }

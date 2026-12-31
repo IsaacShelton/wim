@@ -26,7 +26,7 @@ import { Keymap } from '../src/keymap';
 import { diagramId } from '../src/markdown';
 import { ServerSpec } from '../src/lsp/servers';
 import { AudioCommand, Caret, ClientMessage, DrawCmd } from '../src/protocol';
-import { MemoryRecentProjects } from '../src/recent';
+import { MemoryRecentProjects, RecentFiles } from '../src/recent';
 import { theme } from '../src/theme';
 import { startServer } from '../src/server';
 
@@ -946,11 +946,11 @@ test(',x and :q ask whether to save unsaved changes', () => {
         assert.match(h.text(), /Save changes to "two"\? \(S\/I\/C\)/);
         h.type('c');
         assert.equal(h.app.editor.bufferList().length, 2, 'c keeps the buffer');
-        assert.equal(h.app.editor.buffer.text(), 'ichangedtwo');
+        assert.equal(h.app.editor.buffer.text(), 'changedtwo');
         assert.equal(fs.readFileSync(path.join(dir, 'two'), 'utf8'), 'two\n', 'c writes nothing');
         h.type(',xs');
         assert.equal(h.app.editor.bufferList().length, 1, 's saves and closes it');
-        assert.match(fs.readFileSync(path.join(dir, 'two'), 'utf8'), /ichanged/);
+        assert.equal(fs.readFileSync(path.join(dir, 'two'), 'utf8'), 'changedtwo\n');
         // The last buffer: `:q` asks before quitting.
         h.type('ichanged<Esc>:q<CR>');
         assert.match(h.text(), /Save changes to "one"\? \(S\/I\/C\)/);
@@ -2366,6 +2366,54 @@ test('the dashboard lists recent projects and opens one by fuzzy search', () => 
         fs.rmSync(start, { recursive: true });
         fs.rmSync(alpha, { recursive: true });
         fs.rmSync(beta, { recursive: true });
+    }
+});
+
+test('Ctrl+O walks recent files after reopening a project from the dashboard', () => {
+    const dir = tempDir('recent-files');
+    const other = tempDir('other-project');
+    const state = tempDir('file-history');
+    const cwd = process.cwd();
+    const recents = new MemoryRecentProjects();
+    const h = harness(dir, [], { recentFiles: new RecentFiles(state) });
+    const file = (name: string): string => path.join(dir, name);
+    const first = file('first.txt');
+    const second = file('second.txt');
+    const removed = file('removed.txt');
+    const last = file('last.txt');
+    const unrelated = path.join(other, 'unrelated.txt');
+    let reopened: Harness | undefined;
+    try {
+        for (const p of [first, second, removed, last, unrelated]) fs.writeFileSync(p, 'one\ntwo\n');
+        h.type('<C-l>:e first.txt<CR>:e second.txt<CR>:e removed.txt<CR>:e last.txt<CR>');
+        assert.equal(h.app.editor.filePath, last);
+        new RecentFiles(state).add(other, unrelated);
+        fs.unlinkSync(removed);
+
+        recents.add(dir);
+        process.chdir(other);
+        reopened = harness(undefined, [], { dashboard: true, recentProjects: recents, recentFiles: new RecentFiles(state) });
+        reopened.type(path.basename(dir) + '<CR>');
+        const ed = reopened.app.editor;
+        assert.equal(ed.filePath, undefined);
+        reopened.type('<C-o>');
+        assert.equal(ed.filePath, last);
+
+        reopened.type('<C-o>');
+        assert.equal(ed.filePath, second, 'deleted files are skipped');
+        reopened.type('<C-o><C-o>');
+        assert.equal(ed.filePath, first, 'stops at the oldest file in this project');
+        reopened.type('<C-i>');
+        assert.equal(ed.filePath, second, 'can go forward again');
+        reopened.type('G<C-o>');
+        assert.equal(ed.filePath, second, 'an older jump takes priority');
+        assert.equal(ed.cursor.line, 0);
+        assert.deepEqual(new RecentFiles(state).list(dir), [last, removed, second, first]);
+    } finally {
+        reopened?.app.dispose();
+        h.app.dispose();
+        process.chdir(cwd);
+        for (const p of [dir, other, state]) fs.rmSync(p, { recursive: true });
     }
 });
 

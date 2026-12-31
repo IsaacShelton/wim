@@ -9,7 +9,7 @@ import { loadConfig } from './config';
 import { findNerdFont } from './fonts';
 import { absolute, currentDir } from './paths';
 import { ClientMessage, ServerMessage } from './protocol';
-import { FileRecentProjects } from './recent';
+import { FileRecentProjects, RecentFiles, recentFilesDir } from './recent';
 import { WebSocketConnection, startServer } from './server';
 import { WindowHandle, WindowKind, openWindow } from './window';
 import { WindowSession, launchSessionWindow } from './window-session';
@@ -176,6 +176,7 @@ async function runEditor(args: ReturnType<typeof parseArgs>, { config, warnings 
     };
 
     const recents = new FileRecentProjects();
+    const recentFiles = new RecentFiles(recentFilesDir());
     const createApp = (project?: string, file?: string, retainedAgents?: AgentPanel): WimApp => new WimApp({
         path: project,
         file,
@@ -185,6 +186,7 @@ async function runEditor(args: ReturnType<typeof parseArgs>, { config, warnings 
         config,
         configWarnings: warnings,
         recentProjects: recents,
+        recentFiles,
         onFrame: (title, dirty, cmds, animating, tracking, caret, ime) => {
             window?.setTitle(title);
             send(client, { t: 'frame', title, dirty, cmds, animating, tracking, caret, ime });

@@ -629,6 +629,9 @@ Ranges: `%`, `.`, `$`, `N`, `'<,'>`, `'a`, `+N`/`-N` offsets. Buffers: `:%bd` cl
 **Jump list:** `<C-o>` goes back to where you jumped from and `<C-i>` (or `<C-y>`) forward
 again, across files: jumps are `G`, `gg`, searches, `%`, `{`/`}`, `H`/`M`/`L`, marks, `:N`,
 going to a definition or other location, picker choices and opening another file.
+Once there are no older jumps, keep pressing `<C-o>` to visit the current project's
+previously open files, newest first. Wim remembers these files between launches,
+so this also works from the file tree just after opening a project.
 
 **Marks:** `a`–`z` are per buffer; `A`–`Z` are global and jump to their file, reopening it if
 it was closed.
