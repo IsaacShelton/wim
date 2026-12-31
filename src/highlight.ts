@@ -257,7 +257,7 @@ export const LUA: Language = {
 export const ACE: Language = {
     ...BASE,
     name: 'ace',
-    keywords: words('fn λ proc Fn return if else inductive enum extern ∀'),
+    keywords: words('fn λ proc Fn return if else match inductive enum struct mod private import embed typeof extern ∀'),
     // The prelude's types, with their unicode aliases (`ℕ` is `Nat`).
     types: words('Nat Bool Void Never String Type Prop Impure Sort ℕ 𝔹 ⊤ ⊥'),
     constants: words('true false void refl'),
@@ -817,7 +817,7 @@ function highlightCss(line: readonly string[], state: State): [Span[], State] {
 }
 
 /** Ace's operators written with two characters. */
-const ACE_TWO_CHAR_OPERATORS = ['==', '!=', '<=', '>=', '&&', '||', ':=', '$~'];
+const ACE_TWO_CHAR_OPERATORS = ['==', '!=', '<=', '>=', '&&', '||', ':=', '$~', '<@', '@>', '<+', '+>'];
 
 /** Ace's identifier characters, which include its symbols `⊤` `⊥` `∀`. */
 function isAceIdent(c: string): boolean {
@@ -825,7 +825,7 @@ function isAceIdent(c: string): boolean {
 }
 
 /** Ace: a name before `::` is the definition being made (a type when its
- * body is an `inductive` or `enum`), `$T` captures and the unicode
+ * body is an `inductive`, `enum` or `struct`), `$T` captures and the unicode
  * spellings `λ`, `∀`, `≡`, `∨` and `⊤`/`⊥` are its own. */
 function highlightAce(line: readonly string[], state: State): [Span[], State] {
     const n = line.length;
@@ -899,10 +899,10 @@ function highlightAce(line: readonly string[], state: State): [Span[], State] {
                 } else if (ACE.constants.includes(word)) {
                     token = 'BuiltinConstant';
                 } else if (/^\s+::/.test(rest)) {
-                    // The name a definition introduces (`name ::`). `inductive`
-                    // and `enum` declare a type; anything else is a function or
+                    // The name a definition introduces (`name ::`). `inductive`,
+                    // `enum` and `struct` declare a type; anything else is a function or
                     // a value. `List::Cons` is a use, not a definition.
-                    token = /\b(?:inductive|enum)\b/.test(rest) ? 'Type' : 'Function';
+                    token = /\b(?:inductive|enum|struct)\b/.test(rest) ? 'Type' : 'Function';
                 } else if (isUpper(c)) {
                     token = 'Type';
                 } else if (next === '(') {
@@ -915,7 +915,7 @@ function highlightAce(line: readonly string[], state: State): [Span[], State] {
                 continue;
             }
             const two = c + (line[i + 1] ?? '');
-            if (two === '::' || two === '->') {
+            if (two === '::' || two === '->' || two === '=>') {
                 spans.push([i, i + 2, 'Delimiter']);
                 i += 2;
                 continue;
@@ -927,7 +927,7 @@ function highlightAce(line: readonly string[], state: State): [Span[], State] {
             }
             if ('()[]{}'.includes(c)) spans.push([i, i + 1, 'Bracket']);
             else if (';,.:'.includes(c)) spans.push([i, i + 1, 'Delimiter']);
-            else if ('=<>+-*/%!$≡∨'.includes(c)) spans.push([i, i + 1, 'Operator']);
+            else if ('=<>+-*/%!$≡≠∨|?'.includes(c)) spans.push([i, i + 1, 'Operator']);
             i++;
         }
     }

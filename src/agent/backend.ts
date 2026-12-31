@@ -3,6 +3,7 @@
 // backend uses the Claude Agent SDK, which runs Claude Code as a child
 // process; tests use a fake.
 
+import { claudeSessions } from './external';
 import type * as sdk from '@anthropic-ai/claude-agent-sdk';
 
 export type {
@@ -47,6 +48,7 @@ export interface StartOptions {
     prompt: AsyncIterable<sdk.SDKUserMessage>;
     /** A session to continue. */
     resume?: string;
+    attach?: boolean;
     model?: string;
     permissionMode?: sdk.PermissionMode;
     effort?: sdk.EffortLevel;
@@ -96,7 +98,13 @@ export interface HistoryMessage {
     parentToolUseId: string | null;
 }
 
+export interface RunningSession extends PastSession {
+    /** For providers whose live transcript belongs to another process. */
+    follow?: (signal: AbortSignal) => AsyncIterable<HistoryMessage[]>;
+}
+
 export interface AgentBackend {
+    runningSessions?(dir: string): Promise<RunningSession[]>;
     /** Stable id, used to tell Claude Code from OpenCode (`claude`). */
     readonly id: string;
     /** The name shown in the panel's menus (`Claude Code`). */
@@ -161,6 +169,10 @@ export class SdkBackend implements AgentBackend {
         });
         // The SDK's name for this says it may change; keep that to one place.
         return Object.assign(q, { getUsage: () => q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }) });
+    }
+
+    runningSessions(dir: string) {
+        return claudeSessions(dir, this);
     }
 
     async listSessions(dir: string): Promise<PastSession[]> {

@@ -432,10 +432,13 @@ When Codex is enabled, OpenCode's ChatGPT models (any model whose id or name sta
 with `GPT` or `chatgpt`) are not listed in the model picker; the Codex entries for
 those models are used instead.
 
-Codex starts read-only and can request approval for commands and file changes.
-Accept edits allows workspace writes. Plan and Don't ask stay read-only without
-approval prompts. Bypass permissions disables the sandbox and approval prompts.
-Changes apply to the next turn. The context meter uses the latest request's tokens
+Codex starts in **Read-only**, with approval prompts for actions outside the
+sandbox. **Ask for approval** allows workspace edits and prompts for access
+outside the sandbox. **Full access** removes the sandbox and approval prompts.
+**Read-only (no approvals)** denies actions outside the read-only sandbox.
+Press `p` in Normal mode or click the permission label to change permissions.
+If Codex is working, Wim stops the current turn and continues the request in
+the same conversation with the new permissions. The context meter uses the latest request's tokens
 and model window. Press `u` for five-hour and weekly plan usage and reset times when
 reported. Wim omits the cache timer and dollar cost for Codex.
 
@@ -456,6 +459,18 @@ from its model: `m` lists the models from all enabled agents, with the agent nam
 when the agent changes), as does a preset whose model belongs to another agent. Its process starts with the first message. Several can be open at once,
 as tabs along the top of the panel; sessions are saved by their agent as usual, so any of them
 (from Wim or the terminal) can be resumed with its history.
+
+Opening a project from the command line, dashboard or project menu automatically shows
+running sessions for that folder in the agents panel. This also works after Cmd+Shift+R.
+For agents running in another Wim window, both windows share the live conversation.
+You can answer a pending question or send a follow-up from either window. Closing a
+shared tab in the second window leaves the original session running.
+
+Wim also connects to active sessions on the local OpenCode service. For standalone
+Claude Code and Codex turns, Wim follows messages and tools as the CLI saves them.
+This requires a live Claude session record or, for Codex, an open rollout file visible
+to `lsof` on macOS or Linux. Handle approvals and interruptions in the original CLI.
+Once the turn finishes you can continue the conversation in Wim.
 
 If you close the window while an agent started in Wim is working or waiting for an answer,
 the session continues in the background. Reopen the same project to see the live sessions

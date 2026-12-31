@@ -10,14 +10,17 @@ import {
     CanUseTool,
     ContextUsage,
     EffortLevel,
+    HistoryMessage,
     ModelInfo,
     PermissionMode,
     PermissionResult,
     PermissionUpdate,
+    RunningSession,
     SDKMessage,
     SDKUserMessage,
     UsageInfo,
 } from './backend';
+import type { AgentLink } from './link';
 import { recordBalanceSample } from './balance-history';
 import type { Preset, PresetName } from '../config';
 import type { Attachment } from './attachment';
@@ -76,7 +79,9 @@ export type Prompt =
       };
 
 /** Permission modes, in the order the picker lists them. */
-export const MODES: { mode: PermissionMode; label: string; description: string }[] = [
+type PermissionChoiceInfo = { mode: PermissionMode; label: string; description: string };
+
+const MODES: PermissionChoiceInfo[] = [
     { mode: 'default', label: 'Default', description: 'Ask before edits and commands' },
     { mode: 'acceptEdits', label: 'Accept edits', description: 'Edit files without asking' },
     { mode: 'plan', label: 'Plan mode', description: 'Read and plan, change nothing' },
@@ -85,10 +90,22 @@ export const MODES: { mode: PermissionMode; label: string; description: string }
     { mode: 'dontAsk', label: "Don't ask", description: 'Deny anything not already allowed' },
 ];
 
+const CODEX_MODES: PermissionChoiceInfo[] = [
+    { mode: 'default', label: 'Read-only', description: 'Ask for approval to write files or use the network' },
+    { mode: 'acceptEdits', label: 'Ask for approval', description: 'Allow workspace edits and ask before going outside the sandbox' },
+    { mode: 'bypassPermissions', label: 'Full access', description: 'Allow all files and network access without approvals' },
+    { mode: 'dontAsk', label: 'Read-only (no approvals)', description: 'Deny writes and network access' },
+];
+
+export function permissionModes(backend?: string): readonly PermissionChoiceInfo[] {
+    return backend === 'codex' ? CODEX_MODES : MODES;
+}
+
 export const EFFORTS: EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 
-export function modeLabel(mode: PermissionMode | undefined): string {
-    return MODES.find((m) => m.mode === mode)?.label ?? 'Default';
+export function modeLabel(mode: PermissionMode | undefined, backend?: string): string {
+    const modes = permissionModes(backend);
+    return modes.find((m) => m.mode === mode)?.label ?? modes[0].label;
 }
 
 /** Tools that change the files they name, and Bash, which may change any. */
@@ -219,6 +236,12 @@ export class AgentSession {
     prompts: Prompt[] = [];
     /** Changes with anything shown, so layouts can be cached. */
     version = 0;
+    remote?: AgentLink;
+    unpublish?: () => void;
+    readonly listeners = new Set<() => void>();
+    private follower?: AbortController;
+    get observing(): boolean { return !!this.follower; }
+    private attaching = false;
     private query: AgentQuery | undefined;
     private input: Channel<SDKUserMessage> | undefined;
     private starting: Promise<AgentQuery | undefined> | undefined;
@@ -257,7 +280,7 @@ export class AgentSession {
 
     /** The process is running (between turns too). */
     get started(): boolean {
-        return this.query !== undefined;
+        return this.query !== undefined || !!this.remote || this.observing;
     }
 
     /** The process is starting (a message waits for it). */
@@ -281,6 +304,7 @@ export class AgentSession {
     private changed(): void {
         this.version++;
         this.opts.onChange();
+        for (const update of this.listeners) update();
     }
 
     /** Add a Notice to the conversation, from the session or the panel. */
@@ -289,22 +313,69 @@ export class AgentSession {
         this.changed();
     }
 
-    private async loadHistory(id: string): Promise<void> {
+    private replay(messages: HistoryMessage[]): void {
+        this.entries = [];
+        this.tools.clear();
+        for (const m of messages) {
+            if (m.parentToolUseId !== null || m.type === 'system') continue;
+            this.addContent(m.type, (m.message as { content?: unknown } | undefined)?.content, false);
+        }
+    }
+
+    async attach(info: RunningSession): Promise<void> {
+        this.id = info.id;
+        this.title = info.title;
+        this.lastActive = this.turnStart = info.modified || Date.now();
+        this.running = true;
+        if (info.follow) {
+            const controller = this.follower = new AbortController();
+            this.status = 'Following';
+            this.changed();
+            try {
+                for await (const messages of info.follow(controller.signal)) {
+                    if (controller.signal.aborted) return;
+                    this.replay(messages);
+                    this.changed();
+                }
+            } catch (error) {
+                if (!controller.signal.aborted) this.notice(`Lost live updates: ${(error as Error).message}`, true);
+            }
+            if (controller.signal.aborted) return;
+            this.follower = undefined;
+            this.running = false;
+            this.status = undefined;
+            this.opts.onFiles(undefined);
+            this.changed();
+            return;
+        }
+        const epoch = this.epoch;
+        this.attaching = true;
+        const query = await this.ensureStarted();
+        if (this.closed || epoch !== this.epoch) return;
+        this.attaching = false;
+        if (!query) {
+            this.running = false;
+            this.changed();
+        } else if (this.query === query) await this.loadHistory(info.id, true);
+    }
+
+    private async loadHistory(id: string, joining = false): Promise<void> {
         const epoch = this.epoch;
         this.loading = true;
         this.changed();
         try {
             const messages = await this.backend.history(id, this.cwd);
-            if (epoch !== this.epoch) return;
+            if (this.closed || epoch !== this.epoch) return;
             const entries = this.entries;
-            this.entries = [];
-            for (const m of messages) {
-                if (m.parentToolUseId !== null || m.type === 'system') continue;
-                const content = (m.message as { content?: unknown } | undefined)?.content;
-                this.addContent(m.type, content, false);
+            this.replay(messages);
+            // We subscribed first. The end of the snapshot may already
+            // include the first events that arrived during the history read.
+            let overlap = joining ? Math.min(entries.length, this.entries.length) : 0;
+            while (overlap && JSON.stringify(this.entries.slice(-overlap)) !== JSON.stringify(entries.slice(0, overlap))) overlap--;
+            for (const entry of entries.slice(overlap)) {
+                if (entry.t === 'Tool') this.tools.set(entry.id, entry);
+                this.entries.push(entry);
             }
-            // Anything sent while it was loading comes after.
-            this.entries.push(...entries);
         } catch (e) {
             if (epoch !== this.epoch) return;
             this.entries.unshift({ t: 'Notice', text: `Can't read the session: ${(e as Error).message}`, error: true });
@@ -317,6 +388,8 @@ export class AgentSession {
      * Claude Code if needed. */
     send(text: string, images: readonly Attachment[] = []): void {
         if (this.closed || (text.trim() === '' && images.length === 0)) return;
+        if (this.remote) return this.remote.send({ t: 'send', args: [text, images] });
+        if (this.observing) return this.notice('This turn is running in another app');
         // A new chat belongs to the project that is open when it starts. A
         // resumed conversation (or one that has already sent) keeps its
         // folder, even after Wim switches projects.
@@ -393,6 +466,7 @@ export class AgentSession {
     /** Start Claude Code (resuming the session, if it has an id). */
     async ensureStarted(): Promise<AgentQuery | undefined> {
         await this.ready;
+        if (this.remote || this.observing) return undefined;
         if (this.query) return this.query;
         if (this.closed) return undefined;
         this.starting ??= this.start().finally(() => {
@@ -413,14 +487,16 @@ export class AgentSession {
         this.stderr = '';
         const epoch = this.epoch;
         const backend = this.backend;
+        const startingMode = this.mode;
         let query: AgentQuery;
         try {
             query = await backend.start({
                 cwd: this.cwd,
                 prompt: input,
                 resume: this.id,
+                attach: this.attaching,
                 model: this.model,
-                permissionMode: this.mode,
+                permissionMode: startingMode,
                 effort: this.effort,
                 canUseTool: this.canUseTool,
                 metricsChanged: metrics => {
@@ -446,15 +522,19 @@ export class AgentSession {
         }
         this.query = query;
         this.input = input;
-        void this.read(query, input);
+        if (this.mode !== undefined && this.mode !== startingMode) this.applyMode(query, this.mode, startingMode);
+        void this.read(query, input, startingMode);
         return query;
     }
 
     /** Take in the session's messages until its process ends. */
-    private async read(query: AgentQuery, input: Channel<SDKUserMessage>): Promise<void> {
+    private async read(query: AgentQuery, input: Channel<SDKUserMessage>, startingMode: PermissionMode | undefined): Promise<void> {
         try {
             for await (const m of query) {
-                if (this.closed) break;
+                if (this.closed || this.query !== query) break;
+                // An init message can describe an older selection while the
+                // user's new mode is already queued or applied.
+                if (m.type === 'system' && m.subtype === 'init' && this.mode === startingMode) this.mode = m.permissionMode;
                 this.handle(m);
             }
         } catch (e) {
@@ -514,7 +594,6 @@ export class AgentSession {
             case 'init':
                 this.id = m.session_id;
                 if (m.model) this.activeModel = m.model;
-                this.mode = m.permissionMode;
                 void this.refreshContext();
                 void this.refreshUsage();
                 void this.refreshBalance();
@@ -556,6 +635,10 @@ export class AgentSession {
                 const text = d?.type === 'text_delta' ? d.text : d?.type === 'thinking_delta' ? d.thinking : d?.type === 'input_json_delta' ? d.partial_json : undefined;
                 if (text === undefined) break;
                 this.turnTokens += text.length / 4;
+                if (!this.live && this.running && (d?.type === 'text_delta' || d?.type === 'thinking_delta')) {
+                    // We may have joined after content_block_start.
+                    this.live = { t: d.type === 'text_delta' ? 'Text' : 'Thinking', text: '' };
+                }
                 if (this.live && d?.type !== 'input_json_delta') this.live.text += text;
                 break;
             }
@@ -827,6 +910,8 @@ export class AgentSession {
     }
 
     interrupt(): void {
+        if (this.remote) return this.remote.send({ t: 'interrupt' });
+        if (this.observing) return this.notice('Interrupt this turn in the original app');
         if (!this.running) return;
         this.dropPrompts();
         this.running = false;
@@ -844,6 +929,7 @@ export class AgentSession {
 
     /** Use another model from the next reply on. */
     setModel(model: string | undefined, label: string): void {
+        if (this.remote) return this.remote.send({ t: 'model', args: [model, label] });
         this.model = model;
         this.preset = undefined;
         this.changed();
@@ -854,16 +940,23 @@ export class AgentSession {
     }
 
     setMode(mode: PermissionMode): void {
+        if (this.remote) return this.remote.send({ t: 'mode', args: [mode] });
         const before = this.mode;
         this.mode = mode;
         this.changed();
-        this.query?.setPermissionMode(mode).catch((e: Error) => {
+        if (this.query) this.applyMode(this.query, mode, before);
+    }
+
+    private applyMode(query: AgentQuery, mode: PermissionMode, before: PermissionMode | undefined): void {
+        query.setPermissionMode(mode).catch((e: Error) => {
+            if (this.query !== query || this.mode !== mode) return;
             this.mode = before;
-            this.notice(`Can't switch to ${modeLabel(mode)}: ${e.message}`, true);
+            this.notice(`Can't switch to ${modeLabel(mode, this.backend.id)}: ${e.message}`, true);
         });
     }
 
     setEffort(effort: EffortLevel | undefined): void {
+        if (this.remote) return this.remote.send({ t: 'effort', args: [effort] });
         this.effort = effort;
         this.preset = undefined;
         this.changed();
@@ -872,6 +965,7 @@ export class AgentSession {
 
     /** Use a preset's model and effort, for this and later turns. */
     applyPreset(name: PresetName, preset: Preset, label: string): void {
+        if (this.remote) return this.remote.send({ t: 'preset', args: [name, preset, label] });
         this.model = preset.model;
         this.effort = preset.effort;
         this.preset = name;
@@ -906,6 +1000,7 @@ export class AgentSession {
         if (sending) this.running = true;
         this.backend = backend;
         if (backend.id === 'codex' && this.mode === 'auto') this.mode = 'default';
+        if (backend.id === 'codex' && this.mode === 'plan') this.mode = 'dontAsk';
         if (wasStarted) {
             this.id = undefined;
             this.title = 'New session';
@@ -928,6 +1023,17 @@ export class AgentSession {
 
     /** Stop the session's process, for a backend switch. */
     private stopQuery(): void {
+        this.attaching = false;
+        this.unpublish?.();
+        this.unpublish = undefined;
+        for (const update of this.listeners) update();
+        this.follower?.abort();
+        this.follower = undefined;
+        if (this.remote) {
+            this.remote.close();
+            this.remote = undefined;
+            this.prompts = [];
+        }
         this.dropPrompts();
         if (this.contextTimer) {
             clearTimeout(this.contextTimer);

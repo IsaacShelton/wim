@@ -115,13 +115,14 @@ async function runEditor(args: ReturnType<typeof parseArgs>, { config, warnings 
     const finish = (): void => {
         app?.dispose();
         parked?.agents.dispose();
+        background?.stopListening();
         window?.close();
         server.close();
         process.exit(0);
     };
 
     const park = (): boolean => {
-        if (!background || !app?.agents.active || reopening) return false;
+        if (!background || !app?.agents.active) return false;
         const project = currentDir();
         if (!background.park(project)) return false;
         parked = { agents: app.agents, project, file: app.editor.filePath };
@@ -179,6 +180,7 @@ async function runEditor(args: ReturnType<typeof parseArgs>, { config, warnings 
         path: project,
         file,
         retainedAgents,
+        agentLinks: background?.links,
         icons: fontPath !== undefined,
         config,
         configWarnings: warnings,

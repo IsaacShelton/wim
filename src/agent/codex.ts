@@ -1,5 +1,6 @@
 // Codex app-server v2 over newline-delimited JSON-RPC. The CLI owns
 // authentication and persistence. No OpenAI package is needed in Wim.
+import { codexSessions } from './external';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import type { AgentBackend, AgentQuery, ContextUsage, EffortLevel, HistoryMessage, ModelInfo, PermissionMode, SDKMessage, StartOptions, UsageInfo } from './backend';
@@ -165,6 +166,10 @@ export class CodexBackend implements AgentBackend {
         }));
     }
 
+    runningSessions(dir: string) {
+        return codexSessions(dir);
+    }
+
     async listSessions(dir: string) {
         const { data } = await this.read(dir, 'thread/list', { cwd: dir, limit: 100, sortKey: 'updated_at', sourceKinds: ['cli', 'vscode', 'appServer'] });
         return data.filter((t: Json) => t.cwd === dir).map((t: Json) => ({
@@ -185,7 +190,11 @@ export class CodexBackend implements AgentBackend {
         const server = new Server(opts.cwd, opts.stderr);
         try {
             await server.initialize();
-            const params = { cwd: opts.cwd, model: opts.model, sandbox: 'read-only', approvalPolicy: 'on-request' };
+            const mode = opts.permissionMode ?? 'default';
+            const { approvalPolicy, sandboxPolicy } = permissionsForMode(mode, opts.cwd);
+            const sandbox = sandboxPolicy.type === 'dangerFullAccess' ? 'danger-full-access'
+                : sandboxPolicy.type === 'workspaceWrite' ? 'workspace-write' : 'read-only';
+            const params = { cwd: opts.cwd, model: opts.model, sandbox, approvalPolicy, approvalsReviewer: 'user' };
             const result = opts.resume
                 ? await server.call('thread/resume', { ...params, threadId: opts.resume })
                 : await server.call('thread/start', params);
@@ -197,6 +206,18 @@ export class CodexBackend implements AgentBackend {
     }
 }
 
+interface ActiveTurn {
+    id?: string;
+    readonly mode: PermissionMode;
+    complete(turn?: Json): void;
+    completed: boolean;
+    inputRecorded: boolean;
+    cancelled: boolean;
+    interruption?: Promise<Json>;
+}
+
+const CONTINUE_AFTER_PERMISSION_CHANGE = 'Continue the previous request from where you left off, taking into account any work already completed.';
+
 class CodexQuery implements AgentQuery {
     private readonly output = new Channel<SDKMessage>();
     private mode: PermissionMode;
@@ -204,11 +225,9 @@ class CodexQuery implements AgentQuery {
     private effort?: EffortLevel;
     private tokens?: Json;
     private limits?: Json;
-    private turn?: string;
-    private interruptPending = false;
+    private activeTurn?: ActiveTurn;
     private readonly changes = new Map<string, string>();
     private approvals = new AbortController();
-    private finish?: () => void;
     private closed = false;
 
     constructor(private server: Server, private opts: StartOptions, private threadId: string, activeModel: string) {
@@ -220,7 +239,7 @@ class CodexQuery implements AgentQuery {
             if (!this.closed) this.emit({ type: 'system', subtype: 'informational', level: 'warning', content: error.message });
             this.closed = true;
             this.approvals.abort();
-            this.finish?.();
+            this.activeTurn?.complete();
             this.output.end();
         };
         this.emit({ type: 'system', subtype: 'init', session_id: threadId, model: activeModel, permissionMode: this.mode });
@@ -237,26 +256,41 @@ class CodexQuery implements AgentQuery {
             if (this.closed) break;
             const content = prompt.message.content;
             const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : content;
-            const input = blocks.map((b: Json) => b.type === 'image'
+            let input: Json[] | undefined = blocks.map((b: Json) => b.type === 'image'
                 ? { type: 'image', url: `data:${b.source.media_type};base64,${b.source.data}` }
                 : { type: 'text', text: b.text, text_elements: [] });
-            const { approvalPolicy, sandboxPolicy } = permissionsForMode(this.mode, this.opts.cwd);
-            const done = new Promise<void>(resolve => { this.finish = resolve; });
-            try {
-                const { turn } = await this.server.call('turn/start', {
-                    threadId: this.threadId, input, model: this.model, approvalPolicy, sandboxPolicy,
-                    effort: this.effort === 'max' ? 'xhigh' : this.effort,
-                });
-                this.turn = turn.id;
-                if (this.interruptPending) await this.interrupt();
-                await done;
-            } catch (error) {
-                this.emit({ type: 'result', subtype: 'success', is_error: true, result: (error as Error).message });
-            } finally {
-                this.turn = undefined;
-                this.interruptPending = false;
-                this.finish = undefined;
+            while (!this.closed && input) input = await this.runTurn(input);
+        }
+    }
+
+    private async runTurn(input: Json[]): Promise<Json[] | undefined> {
+        const active: ActiveTurn = {
+            mode: this.mode, complete() {}, completed: false, inputRecorded: false, cancelled: false,
+        };
+        const done = new Promise<Json | undefined>(resolve => { active.complete = resolve; });
+        this.activeTurn = active;
+        const policies = permissionsForMode(active.mode, this.opts.cwd);
+        try {
+            const { turn } = await this.server.call('turn/start', {
+                threadId: this.threadId, input, model: this.model, ...policies, approvalsReviewer: 'user',
+                effort: this.effort === 'max' ? 'xhigh' : this.effort,
+            });
+            active.id = turn.id;
+            if (active.cancelled || active.mode !== this.mode) this.interruptInBackground(active);
+            const completed = await done;
+            if (this.closed || !completed) return;
+            if (completed.status === 'interrupted' && active.interruption && !active.cancelled) {
+                this.emit({ type: 'system', subtype: 'informational', content: 'Continuing with updated permissions' });
+                // If we stopped before Codex recorded the input, send it again.
+                return active.inputRecorded
+                    ? [{ type: 'text', text: CONTINUE_AFTER_PERMISSION_CHANGE, text_elements: [] }]
+                    : input;
             }
+            this.emit({ type: 'result', subtype: 'success', is_error: completed.status === 'failed', result: completed.error?.message });
+        } catch (error) {
+            if (!this.closed) this.emit({ type: 'result', subtype: 'success', is_error: true, result: (error as Error).message });
+        } finally {
+            this.activeTurn = undefined;
         }
     }
 
@@ -292,28 +326,64 @@ class CodexQuery implements AgentQuery {
             case 'item/agentMessage/delta':
                 this.emit({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: p.delta } } });
                 break;
-            case 'item/completed':
+            case 'item/completed': {
                 this.changes.delete(p.item.id);
-                if (p.item.type !== 'userMessage') for (const message of messages(p.item)) this.emit(message);
+                const active = this.activeTurn;
+                if (p.item.type !== 'userMessage') {
+                    for (const message of messages(p.item)) this.emit(message);
+                } else if (active && (!active.id || active.id === p.turnId)) {
+                    active.inputRecorded = true;
+                }
                 break;
-            case 'turn/completed':
+            }
+            case 'turn/completed': {
+                const active = this.activeTurn;
+                if (!active || active.completed || (active.id && p.turn.id !== undefined && active.id !== p.turn.id)) break;
+                active.completed = true;
                 this.approvals.abort();
                 this.approvals = new AbortController();
-                this.emit({ type: 'result', subtype: 'success', is_error: p.turn.status === 'failed', result: p.turn.error?.message });
-                this.finish?.();
+                active.complete(p.turn);
                 break;
+            }
         }
     }
 
     async interrupt() {
+        const active = this.activeTurn;
+        if (!active) return;
+        active.cancelled = true;
         this.approvals.abort();
-        this.interruptPending = !this.turn;
-        if (this.turn) await this.server.call('turn/interrupt', { threadId: this.threadId, turnId: this.turn });
+        await this.interruptTurn(active);
+    }
+
+    private async interruptTurn(active: ActiveTurn): Promise<void> {
+        if (!active.id || active.completed) return;
+        active.interruption ??= this.server.call('turn/interrupt', { threadId: this.threadId, turnId: active.id }).catch(error => {
+            active.interruption = undefined;
+            throw error;
+        });
+        await active.interruption;
+    }
+
+    private interruptInBackground(active: ActiveTurn): void {
+        if (active.interruption) return;
+        void this.interruptTurn(active).catch(error => {
+            if (this.closed || active.completed) return;
+            const content = active.cancelled
+                ? `Can't interrupt Codex: ${error.message}`
+                : `Permission change will apply to the next turn. Can't interrupt Codex: ${error.message}`;
+            this.emit({ type: 'system', subtype: 'informational', level: 'warning', content });
+        });
     }
 
     close() { this.closed = true; this.server.close(); }
     async setModel(model?: string) { this.model = model; }
-    async setPermissionMode(mode: PermissionMode) { this.mode = mode; }
+    async setPermissionMode(mode: PermissionMode) {
+        if (this.mode === mode) return;
+        this.mode = mode;
+        const active = this.activeTurn;
+        if (active && active.mode !== mode && !active.cancelled) this.interruptInBackground(active);
+    }
     async applyFlagSettings(settings: { effortLevel?: EffortLevel | null }) { this.effort = settings.effortLevel ?? undefined; }
     supportedModels() { return new CodexBackend().models(this.opts.cwd); }
 

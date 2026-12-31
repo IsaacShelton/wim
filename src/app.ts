@@ -7,6 +7,7 @@ import * as path from 'node:path';
 import { execFile } from 'node:child_process';
 
 import { AgentBackend, SdkBackend } from './agent/backend';
+import type { AgentLinks } from './agent/link';
 import { OpenCodeBackend } from './agent/opencode';
 import { AgentPanel, PanelAction } from './agent/panel';
 import { Config, configPath, defaultConfig } from './config';
@@ -184,6 +185,7 @@ export interface AppOptions {
     agents?: AgentBackend | AgentBackend[];
     /** The same live panel, when a new window attaches to a background editor. */
     retainedAgents?: AgentPanel;
+    agentLinks?: AgentLinks;
     /** Wim's settings (by default, the built-in ones). */
     config?: Config;
     /** Problems found in the settings file, shown at startup. */
@@ -476,6 +478,7 @@ export class WimApp {
             }
             this.agents = new AgentPanel({
                 ...agentWindow,
+                links: opts.agentLinks,
                 backends,
                 clipboard: this.clipboard,
                 cwd: currentDir,
@@ -484,6 +487,7 @@ export class WimApp {
                 cacheMinutes: this.config.claude.cacheMinutes,
             });
         }
+        if (!startOnDashboard && !dirError) this.discoverAgents();
         this.terminals.push(this.createTerminalPane());
         if (opts.configWarnings?.length) this.editor.setError(opts.configWarnings.join('; '));
     }
@@ -2534,6 +2538,7 @@ export class WimApp {
      * then go back to the starting dashboard. */
     private closeProject(): void {
         if (!this.projectOpen || !this.closeProjectBuffers()) return;
+        this.agents.cancelDiscovery();
         this.projectOpen = false;
         this.treeVisible = false;
         this.agentsVisible = false;
@@ -2582,6 +2587,17 @@ export class WimApp {
         this.picker = picker as unknown as Picker<never>;
     }
 
+    private discoverAgents(): void {
+        if (!this.agentsAvailable) return;
+        void this.agents.discover(() => {
+            if (this.quitting || !this.projectOpen) return;
+            this.agentsVisible = true;
+            this.refresh();
+        }).catch((error: unknown) => {
+            process.stderr.write(`wim: could not discover running agents: ${String(error)}\n`);
+        });
+    }
+
     /** Work in `dir`, closing the current project's buffers and showing the
      * new folder's tree. Returns whether it did. */
     private switchProject(dir: string): boolean {
@@ -2591,6 +2607,7 @@ export class WimApp {
             return false;
         }
         if (this.projectOpen && target === currentDir()) {
+            this.discoverAgents();
             this.treeVisible = true;
             this.tree.refresh();
             this.treeGlide.reset();
@@ -2611,6 +2628,7 @@ export class WimApp {
         }
         this.closeProjectBuffers();
         this.projectOpen = true;
+        this.discoverAgents();
         this.recents.add(target);
         this.tree.setRoot(target);
         this.treeGlide.reset();

@@ -167,10 +167,10 @@ export class OpenCodeBackend implements AgentBackend {
     private hostPromise: Promise<Client> | undefined;
     private readonly modelsByDir = new Map<string, ModelInfo[]>();
     private balanceCache: { at: number; balance: AccountBalance } | undefined;
-    private readonly connect: () => Promise<Client>;
+    private readonly connect?: () => Promise<Client>;
 
     constructor(connect?: () => Promise<Client>) {
-        this.connect = connect ?? (() => this.startService());
+        this.connect = connect;
     }
 
     private async startService(): Promise<Client> {
@@ -182,7 +182,7 @@ export class OpenCodeBackend implements AgentBackend {
     }
 
     private host(): Promise<Client> {
-        this.hostPromise ??= this.connect().catch((e: Error) => {
+        this.hostPromise ??= (this.connect ? this.connect() : this.startService()).catch((e: Error) => {
             this.hostPromise = undefined;
             throw new Error(`OpenCode isn't available: ${e.message} (install @opencode/client and the opencode CLI, or turn opencode.enabled off)`);
         });
@@ -351,6 +351,21 @@ export class OpenCodeBackend implements AgentBackend {
         return query;
     }
 
+    async runningSessions(dir: string): Promise<PastSession[]> {
+        if (!this.connect && !this.hostPromise) {
+            const { client, service } = await load();
+            const endpoint = await service.Service.discover();
+            if (!endpoint) return [];
+            this.hostPromise ??= Promise.resolve(client.OpenCode.make({ baseUrl: endpoint.url, headers: service.Service.headers(endpoint) }));
+        }
+        const host = await this.host();
+        const active = await host.session.active();
+        const sessions = await Promise.all(Object.keys(active).filter(id => active[id]?.type === 'running')
+            .map(sessionID => host.session.get({ sessionID }).catch(() => undefined)));
+        return sessions.filter(s => s?.location?.directory === dir && !s.parentID)
+            .map(s => ({ id: s.id, title: s.title ?? s.id, modified: s.time?.busy ?? s.time?.updated ?? 0 }));
+    }
+
     async listSessions(dir: string): Promise<PastSession[]> {
         const host = await this.host();
         const result = await host.session.list({ directory: dir, limit: 100 });
@@ -419,6 +434,7 @@ class OpenCodeQuery implements AgentQuery {
     private ended = false;
     private closed = false;
     private readonly abort = new AbortController();
+    private readonly requests = new Set<string>();
     private readonly toolNames = new Map<string, string>();
     private events: AsyncIterator<any> | undefined;
     private cost = 0;
@@ -436,8 +452,28 @@ class OpenCodeQuery implements AgentQuery {
     /** Start listening, and start sending what the panel sends. */
     begin(model: ModelRef | undefined): void {
         this.emit({ type: 'system', subtype: 'init', session_id: this.sessionID, model: model ? `${model.providerID}/${model.id}` : '', permissionMode: this.opts.permissionMode ?? 'default' });
-        void this.pump();
+        this.prompted = this.opts.resume !== undefined;
+        this.turnOpen = !!this.opts.attach;
         void this.subscribe();
+        if (this.turnOpen) void this.catchUp();
+        void this.pump();
+    }
+
+    private async catchUp(): Promise<void> {
+        const sessionID = this.sessionID;
+        try {
+            const active = await this.host.session.active();
+            if (!this.turnOpen || this.closed) return;
+            if (!active[sessionID]) return this.finishTurn();
+            const pending = await this.host.permission.list({ sessionID });
+            if (!this.turnOpen || this.closed) return;
+            for (const request of pending) this.handle({ type: 'permission.asked', data: request });
+            const forms = await this.host.session.form.list({ sessionID });
+            if (!this.turnOpen || this.closed) return;
+            for (const form of forms) this.handle({ type: 'form.created', data: { form } });
+        } catch {
+            // Older services only deliver new requests on the event stream.
+        }
     }
 
     private emit(message: any): void {
@@ -518,7 +554,7 @@ class OpenCodeQuery implements AgentQuery {
             this.events = iterator;
             while (!this.closed) {
                 const next = await iterator.next();
-                if (next.done) break;
+                if (next.done) return this.finish();
                 this.handle(next.value);
             }
         } catch (e) {
@@ -539,6 +575,7 @@ class OpenCodeQuery implements AgentQuery {
         const data = event.data;
         switch (event.type) {
             case 'session.execution.started':
+                this.turnOpen = true;
                 break;
             case 'session.execution.succeeded':
                 this.finishTurn();
@@ -556,6 +593,7 @@ class OpenCodeQuery implements AgentQuery {
                 this.emit({ type: 'system', subtype: 'api_retry', attempt: data.attempt, max_retries: 99 });
                 break;
             case 'session.status':
+                if (data.status?.type === 'idle') this.finishTurn();
                 if (data.status?.type === 'retry') this.emit({ type: 'system', subtype: 'api_retry', attempt: data.status.attempt, max_retries: 99 });
                 break;
             case 'session.step.started':
@@ -625,9 +663,13 @@ class OpenCodeQuery implements AgentQuery {
                 this.emit({ type: 'system', subtype: 'informational', content: `Compaction failed: ${data.error?.message ?? ''}`, level: 'warning' });
                 break;
             case 'permission.asked':
+                if (this.requests.has(data.id)) break;
+                this.requests.add(data.id);
                 void this.askPermission(data);
                 break;
             case 'form.created':
+                if (this.requests.has(data.form.id)) break;
+                this.requests.add(data.form.id);
                 void this.askForm(data.form);
                 break;
             case 'session.idle':
@@ -653,7 +695,7 @@ class OpenCodeQuery implements AgentQuery {
         } catch {
             return;
         }
-        if (!result) return;
+        if (this.closed || !result) return;
         try {
             if (result.behavior === 'allow') {
                 await this.host.permission.reply({
@@ -690,7 +732,7 @@ class OpenCodeQuery implements AgentQuery {
         } catch {
             return;
         }
-        if (!result) return;
+        if (this.closed || !result) return;
         if (result.behavior !== 'allow') {
             await this.host.session.form.cancel({ sessionID: this.sessionID, formID: form.id }).catch(() => {});
             return;

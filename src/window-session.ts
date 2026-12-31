@@ -2,6 +2,7 @@
 // Only a headless editor advertises itself, so opening another window while one
 // is attached still starts a separate editor.
 
+import { AgentCommand, AgentLinks } from './agent/link';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -24,6 +25,7 @@ interface Launch {
 }
 
 type ToEditor =
+    | { t: 'observe'; token: string }
     | { t: 'attach'; token: string; launch: Launch }
     | { t: 'close' }
     | { t: 'ready'; tracksExit: boolean }
@@ -41,7 +43,7 @@ function send(socket: net.Socket, message: ToEditor | ToWindow): void {
 
 function receive<T>(socket: net.Socket, handle: (message: T) => void): void {
     socket.on('error', () => socket.destroy());
-    createInterface({ input: socket }).on('line', (line) => {
+    createInterface({ input: socket }).on('error', () => socket.destroy()).on('line', (line) => {
         let msg: T;
         try {
             msg = JSON.parse(line) as T;
@@ -66,6 +68,14 @@ function forget(file: string): void {
 }
 
 export class WindowSession {
+    constructor(readonly links = new AgentLinks()) {}
+
+    private server?: net.Server;
+
+    stopListening(): void {
+        this.server?.close();
+    }
+
     private owner: net.Socket | undefined;
     private closeRequest?: () => void;
     private lostWindow?: () => void;
@@ -77,9 +87,20 @@ export class WindowSession {
     tracksExit = true;
 
     async listen(attach: (launch: Launch, resumed: boolean) => string): Promise<Address> {
-        const server = net.createServer((socket) => {
+        const server = this.server = net.createServer((socket) => {
             socket.setTimeout(2000, () => socket.destroy());
-            receive<ToEditor>(socket, (msg) => {
+            let observer: ReturnType<AgentLinks['accept']>;
+            receive<ToEditor | AgentCommand>(socket, (msg) => {
+                if (observer) {
+                    if ('args' in msg || msg.t === 'interrupt' || msg.t === 'answer') observer(msg);
+                    return;
+                }
+                if (msg.t === 'observe') {
+                    observer = this.links.accept(msg.token, socket);
+                    if (observer) socket.setTimeout(0);
+                    else socket.end();
+                    return;
+                }
                 if (this.owner === socket) {
                     if (msg.t === 'close') this.closeRequest?.();
                     if (msg.t === 'ready') this.tracksExit = msg.tracksExit;
@@ -109,6 +130,7 @@ export class WindowSession {
             server.once('error', reject);
             server.listen(0, '127.0.0.1', () => {
                 this.port = (server.address() as net.AddressInfo).port;
+                this.links.port = this.port;
                 resolve({ port: this.port, token: this.token });
             });
         });

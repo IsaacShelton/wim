@@ -1251,6 +1251,18 @@ test('Ace tokens', () => {
         'f:Function :::Delimiter λ:Keyword (:Bracket $:Operator T:Type ::Delimiter Type:BuiltinType ' +
             ',:Delimiter x:Normal ::Delimiter T:Type ):Bracket ::Delimiter T:Type =:Operator x:Normal',
     );
+    assert.equal(
+        kinds('n match { 0 | 1 => true, ? ≠ 2 => false }'),
+        'n:Normal match:Keyword {:Bracket 0:Number |:Operator 1:Number =>:Delimiter true:BuiltinConstant ' +
+            ',:Delimiter ?:Operator ≠:Operator 2:Number =>:Delimiter false:BuiltinConstant }:Bracket',
+    );
+    assert.equal(
+        kinds('ℕ<@left@>right <+ mod {} +> more'),
+        'ℕ:BuiltinType <@:Operator left:Normal @>:Operator right:Normal <+:Operator mod:Keyword ' +
+            '{:Bracket }:Bracket +>:Operator more:Normal',
+    );
+    assert.equal(kinds('private Point :: struct {'), 'private:Keyword Point:Type :::Delimiter struct:Keyword {:Bracket');
+    assert.equal(kinds('import embed typeof matches'), 'import:Keyword embed:Keyword typeof:Keyword matches:Normal');
     // `λ` and `∀` stay keywords when a name follows with no space.
     assert.equal(kinds('λn: ℕ'), 'λ:Keyword n:Normal ::Delimiter ℕ:BuiltinType');
     assert.equal(kinds('∀x: T'), '∀:Keyword x:Normal ::Delimiter T:Type');

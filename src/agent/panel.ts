@@ -4,6 +4,7 @@
 // mode reads the conversation (`j`/`k`, `G`, Ctrl+d...) and switches
 // sessions and settings; `i` moves to the prompt at the bottom to type.
 
+import type { AgentLinks } from './link';
 import * as path from 'node:path';
 import { Clipboard } from '../clipboard';
 import { KeyInput, charOf } from '../editor/keys';
@@ -19,7 +20,7 @@ import { Attachment, imageAttachment, readAttachment } from './attachment';
 import { SpendRange, SPEND_RANGES, cumulativeSpent, readBalanceHistory } from './balance-history';
 import { AgentBackend, ContextUsage, PermissionMode, UsageInfo } from './backend';
 import { TextInput } from './input';
-import { AgentSession, EFFORTS, MODES, Prompt, modeLabel } from './session';
+import { AgentSession, EFFORTS, Prompt, modeLabel, permissionModes } from './session';
 import { PromptView, Row, transcriptRows } from './transcript';
 
 export type PanelFocus = 'Input' | 'Transcript';
@@ -309,6 +310,7 @@ class Canvas {
 }
 
 export interface PanelOptions {
+    links?: AgentLinks;
     /** The agent backends to offer (Claude Code, OpenCode, ...). */
     backends: AgentBackend[];
     clipboard: Clipboard;
@@ -412,13 +414,70 @@ export class AgentPanel {
 
     constructor(private readonly opts: PanelOptions) {}
 
+    private discovery = 0;
+
+    cancelDiscovery(): void {
+        this.discovery++;
+    }
+
+    async discover(show: () => void): Promise<void> {
+        const generation = ++this.discovery;
+        const cwd = this.opts.cwd();
+        const active = this.sessions.find(s => s.cwd === cwd && (s.running || s.prompt));
+        if (active) {
+            if (!this.input.text && this.session?.cwd !== cwd) this.current = this.sessions.indexOf(active);
+            show();
+        }
+        const attach = (backendId: string, id?: string): AgentSession | undefined => {
+            const backend = this.backendById(backendId);
+            if (!backend || generation !== this.discovery || this.opts.cwd() !== cwd) return;
+            const existing = id ? this.findOpen({ id, backend: backendId }) : undefined;
+            if (existing?.started || existing?.booting || existing?.running || existing?.prompt) return;
+            // A saved tab may have been selected before discovery finished.
+            // Replace its pending history read with the live connection.
+            const s = this.createSession(backend);
+            if (existing) {
+                existing.close();
+                this.sessions[this.sessions.indexOf(existing)] = s;
+                show();
+                return s;
+            }
+            const blank = this.session;
+            if (this.sessions.length === 1 && blank && !blank.id && !blank.running && !blank.started &&
+                !blank.booting && !blank.entries.length && !this.input.text && !this.attachments.length && !blank.model) {
+                blank.close();
+                this.sessions.pop();
+            }
+            this.sessions.push(s);
+            if (this.sessions.length === 1 || (this.session?.cwd !== cwd && !this.input.text)) this.current = this.sessions.length - 1;
+            show();
+            return s;
+        };
+        // Prefer the process that owns the query, including any waiting prompt.
+        try {
+            await this.opts.links?.discover(cwd, attach);
+        } catch {
+            // A failed lookup in another Wim must still allow local discovery.
+        }
+        if (generation !== this.discovery) return;
+        await Promise.allSettled(this.opts.backends.map(async backend => {
+            for (const info of await backend.runningSessions?.(cwd) ?? []) {
+                const session = attach(backend.id, info.id);
+                void session?.attach(info).catch((error: unknown) => {
+                    process.stderr.write(`wim: could not attach to a running ${backend.label} session: ${String(error)}\n`);
+                });
+            }
+        }));
+    }
+
     /** A turn or prompt still needs its original process. */
     get active(): boolean {
-        return this.sessions.some((s) => s.running || s.prompt !== undefined);
+        return this.sessions.some((s) => !s.remote && !s.observing && (s.running || s.prompt !== undefined));
     }
 
     /** Drop the old window's callbacks while the agents keep working. */
     detachWindow(): void {
+        this.cancelDiscovery();
         this.selectActiveTab();
         this.closeWarned = false;
         this.pendingG = false;
@@ -755,6 +814,9 @@ export class AgentPanel {
             }, CACHE_TICK);
             this.cacheTimer.unref();
         }
+        if (this.opts.links) {
+            for (const session of this.sessions) this.opts.links.publish(session);
+        }
         const busy = this.sessions.some((s) => s.running);
         if (busy && !this.spinner) {
             this.spinner = setInterval(() => this.opts.refresh(), SPIN);
@@ -868,6 +930,10 @@ export class AgentPanel {
             const a = this.attachments.pop();
             this.message = `Removed ${a?.name}`;
         } else if (this.input.key(key) === 'Send') {
+            if (s.observing) {
+                this.message = 'Following a turn in another app. Send when it finishes.';
+                return NONE;
+            }
             const text = this.input.text;
             const images = this.attachments.splice(0);
             if (text.trim() === '' && images.length === 0) return NONE;
@@ -1160,7 +1226,7 @@ export class AgentPanel {
 
     /** `x`: stop and close a session; a working one only on a second `x`. */
     private closeSession(s: AgentSession): void {
-        if (s.running && !this.closeWarned) {
+        if (s.running && !s.remote && !s.observing && !this.closeWarned) {
             this.closeWarned = true;
             this.message = 'The agent is working: x again stops it and closes the session';
             return;
@@ -1560,7 +1626,7 @@ export class AgentPanel {
 
     private modePicker(s: AgentSession): PanelAction {
         const current = s.mode ?? 'default';
-        const items = MODES.filter(m => s.backend.id !== 'codex' || m.mode !== 'auto').map((m) => ({
+        const items = permissionModes(s.backend.id).map((m) => ({
             label: m.label,
             detail: `${m.mode === current ? '(current) ' : ''}${m.description}`,
             value: m.mode,
@@ -1756,7 +1822,7 @@ export class AgentPanel {
         const top = row(y);
         top.part(s.preset ?? 'no preset', presetColor(s.preset), { t: 'Preset' });
         top.part(this.modelLabel(s), theme.FG, { t: 'Model' });
-        top.part(modeLabel(s.mode), modeColor(s.mode), { t: 'Mode' });
+        top.part(modeLabel(s.mode, s.backend.id), modeColor(s.mode), { t: 'Mode' });
         const effort = s.backend.id === 'codex' && s.effort === 'max' ? 'extra high' : s.effort;
         top.part(effort ?? (s.backend.id === 'codex' ? 'reasoning effort' : 'effort'), effort ? theme.FG : theme.COMMENT, { t: 'Effort' });
 
@@ -2071,7 +2137,7 @@ export class AgentPanel {
         // or the keys.
         let hint: Run;
         if (this.message) hint = [this.message, theme.FG];
-        else if (s.mode && s.mode !== 'default') hint = [`⏵⏵ ${modeLabel(s.mode).toLowerCase()} on (p to change)`, modeColor(s.mode)];
+        else if (s.mode && s.mode !== 'default') hint = [`⏵⏵ ${modeLabel(s.mode, s.backend.id).toLowerCase()} on (p to change)`, modeColor(s.mode)];
         else hint = [this.focus === 'Input' && !p ? 'Esc for Normal mode · ? for keys' : 'i to type · ? for keys', theme.COMMENT];
         cv.text(x, hintY, cut(hint[0], cols), hint[1]);
         return top - shelf;
@@ -2159,6 +2225,7 @@ export class AgentPanel {
 
     /** Stop every session's process (Wim is exiting). */
     dispose(): void {
+        this.cancelDiscovery();
         if (this.spinner) clearInterval(this.spinner);
         this.spinner = undefined;
         this.stopCacheTimer();
